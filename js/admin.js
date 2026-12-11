@@ -1,5 +1,11 @@
 /* global module */
-const API_BASE = 'http://localhost:3000';
+function getApiBase() {
+  if (typeof window !== 'undefined' && window.SOBREMESA_API_URL) {
+    return window.SOBREMESA_API_URL;
+  }
+  return 'http://localhost:3000';
+}
+const API_BASE = getApiBase();
 let allUsers = [];
 
 function getToken() {
