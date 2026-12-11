@@ -25,16 +25,24 @@ function switchTab(tab) {
   }
 }
 
+function getApiBase() {
+  if (typeof window !== 'undefined' && window.SOBREMESA_API_URL) {
+    return window.SOBREMESA_API_URL;
+  }
+  return 'http://localhost:3000';
+}
+
 async function authenticateUser(endpoint, payload) {
   try {
-    const submitBtn = typeof document?.querySelector === 'function' ? document.querySelector('.auth-submit') : null;
+    const submitBtn = document.querySelector('.auth-submit');
     const originalText = submitBtn?.innerHTML;
     if (submitBtn) {
       submitBtn.disabled = true;
       submitBtn.innerHTML = 'Procesando... <span>⟳</span>';
     }
 
-    const res = await fetch(`http://localhost:3000/auth/${endpoint}`, {
+    const apiBase = getApiBase();
+    const res = await fetch(`${apiBase}/auth/${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -43,12 +51,7 @@ async function authenticateUser(endpoint, payload) {
     const data = await res.json();
 
     if (!res.ok) {
-      const errorMsg = Array.isArray(data.message) ? data.message.join(', ') : (data.message || 'Error en la autenticación.');
-      if (typeof alert === 'function') {
-        alert(errorMsg);
-      } else {
-        console.error(errorMsg);
-      }
+      alert(Array.isArray(data.message) ? data.message.join(', ') : (data.message || 'Error en la autenticación.'));
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.innerHTML = originalText;
@@ -63,13 +66,8 @@ async function authenticateUser(endpoint, payload) {
     window.location.href = '../index.html';
   } catch (error) {
     console.error('No se pudo conectar con el backend:', error);
-    const serverErrorMsg = 'No se pudo conectar con el servidor. Inténtalo de nuevo en unos minutos.';
-    if (typeof alert === 'function') {
-      alert(serverErrorMsg);
-    } else {
-      console.error(serverErrorMsg);
-    }
-    const submitBtn = typeof document?.querySelector === 'function' ? document.querySelector('.auth-submit') : null;
+    alert('No se pudo conectar con el servidor. Inténtalo de nuevo en unos minutos.');
+    const submitBtn = document.querySelector('.auth-submit');
     if (submitBtn) {
       submitBtn.disabled = false;
       submitBtn.innerHTML = 'Entrar a la partida <span>→</span>';
