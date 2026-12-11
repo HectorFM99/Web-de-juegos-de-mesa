@@ -12,9 +12,9 @@ function resolveApiBase(hostname) {
   return LOCAL_HOSTNAMES.includes(hostname) ? LOCAL_API_URL : PRODUCTION_API_URL;
 }
 
-// Los demás scripts leen window.API_BASE (este archivo se carga antes que ellos).
+// Los demás scripts leen window.SOBREMESA_API_URL (este archivo se carga antes que ellos).
 if (typeof window !== 'undefined') {
-  window.API_BASE = resolveApiBase(window.location?.hostname || '');
+  window.SOBREMESA_API_URL = resolveApiBase(window.location?.hostname || '');
 }
 
 // Exportable para tests (Node) sin afectar la carga como <script> en el navegador.

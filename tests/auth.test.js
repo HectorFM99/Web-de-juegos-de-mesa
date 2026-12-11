@@ -402,3 +402,39 @@ test("auth.js handleTabClick cambia de pestaña según data-tab e ignora otros c
   global.window.handleTabClick({ target: { closest: () => null } });
   assert.ok(elements["form-register"].classes.has("active"));
 });
+
+test("auth.js usa window.SOBREMESA_API_URL cuando está definido", async () => {
+  const store = {};
+  global.localStorage = {
+    getItem: (k) => store[k] || null,
+    setItem: (k, v) => { store[k] = v; }
+  };
+  global.window = {
+    location: { href: "" },
+    SOBREMESA_API_URL: "https://mi-api-custom.com"
+  };
+  global.document = {
+    getElementById: (id) => {
+      if (id === 'login-email') return { value: 'test@test.com' };
+      if (id === 'login-password') return { value: 'password123' };
+      return null;
+    },
+    querySelector: (selector) => selector === '.auth-submit' ? { innerHTML: "Entrar", disabled: false } : null
+  };
+  const requests = [];
+  global.fetch = async (url) => {
+    requests.push(url);
+    return {
+      ok: true,
+      json: async () => ({ user: { id: 1, email: 'test@test.com' }, access_token: 'token123' })
+    };
+  };
+
+  delete require.cache[require.resolve("../js/auth.js")];
+  require("../js/auth.js");
+
+  await global.window.handleLogin({ preventDefault: () => {} });
+  assert.strictEqual(requests[0], "https://mi-api-custom.com/auth/login");
+  delete global.window.SOBREMESA_API_URL;
+});
+
