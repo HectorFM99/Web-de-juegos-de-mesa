@@ -59,6 +59,15 @@ body[data-theme="dark"] .games {
   background: #2b2e27;
 }
 
+body[data-theme="dark"] .game-card {
+  background: #34372f;
+}
+
+body[data-theme="dark"] .play-link {
+  border-color: #62604f;
+  color: #eee7d8;
+}
+
 body[data-theme="dark"] .toolbar,
 body[data-theme="dark"] .steps article {
   border-color: #494a3e;
