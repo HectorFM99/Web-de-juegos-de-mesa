@@ -113,8 +113,11 @@ html/
 - [x] Todos los tests pasan
 
 ### DevOps / Deployment
-- [ ] Crear tablas en Supabase (SQL proporcionado)
-- [ ] Habilitar Realtime en Supabase
+- [x] Crear tablas en Supabase (SQL proporcionado) — `games` y `chat_messages` existen
+- [x] Habilitar Realtime en Supabase — `ALTER PUBLICATION supabase_realtime ADD TABLE public.games` y `public.chat_messages` ejecutados
+- [x] GRANT SELECT, INSERT ON public.games TO anon — REST API returns 200
+- [x] GRANT SELECT, INSERT ON public.chat_messages TO anon — REST API returns 200
+- [x] `backend/.env` DATABASE_URL actualizado a Supabase connection string
 - [ ] Desplegar backend a Render
 - [ ] Configurar DATABASE_URL en Render
 - [ ] Probar end-to-end en producción
