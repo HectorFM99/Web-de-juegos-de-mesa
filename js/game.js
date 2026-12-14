@@ -815,6 +815,84 @@ function moveToFoundation(index) {
 
 reset();
 
+/**
+ * Funciones render y setState para integración multijugador.
+ * Permiten actualizar el estado del tablero desde el servidor (Supabase Realtime).
+ */
+
+function renderTicTacToe(gameState) {
+  if (!board || !gameState) return;
+  board.replaceChildren();
+  gameState.cells.forEach((cell, index) => {
+    const btn = document.createElement("button");
+    btn.className = "tic-cell";
+    btn.setAttribute("aria-label", `Casilla ${index + 1}`);
+    btn.textContent = cell;
+    btn.addEventListener("click", () => {
+      if (gameState.done || gameState.cells[index]) return;
+      gameState.cells[index] = gameState.turn;
+      btn.textContent = gameState.turn;
+      const row = Math.floor(index / 3);
+      const column = index % 3;
+      const grid = [
+        gameState.cells.slice(0, 3),
+        gameState.cells.slice(3, 6),
+        gameState.cells.slice(6, 9),
+      ];
+      if (winnerLine(grid, 3, 3, row, column, gameState.turn, LINE_DIRECTIONS)) {
+        gameState.done = true;
+        setStatus(`¡${gameState.turn} gana la partida!`);
+      } else if (gameState.cells.every(Boolean)) {
+        gameState.done = true;
+        setStatus("Empate. ¡Una revancha!");
+      } else {
+        gameState.turn = gameState.turn === "X" ? "O" : "X";
+        setStatus(`Turno de ${gameState.turn}`);
+      }
+    });
+    board.append(btn);
+  });
+  setStatus(`Turno de ${gameState.turn}`);
+}
+
+function renderConnectFour(gameState) {
+  if (!board || !gameState) return;
+  board.replaceChildren();
+  for (let r = 0; r < 6; r++)
+    for (let c = 0; c < 7; c++) {
+      const cell = document.createElement("button");
+      cell.className = "connect-cell";
+      cell.setAttribute("aria-label", `Columna ${c + 1}, fila ${r + 1}`);
+      const content = gameState.cells[r][c];
+      if (content) {
+        cell.classList.add(content);
+      }
+      cell.addEventListener("click", () => {
+        if (gameState.done) return;
+        let row = 5;
+        while (row >= 0 && gameState.cells[row][c]) row--;
+        if (row < 0) return;
+        gameState.cells[row][c] = gameState.turn;
+        cellAt(row, c).classList.add(gameState.turn);
+        if (winnerLine(gameState.cells, 6, 4, row, c, gameState.turn, LINE_DIRECTIONS)) {
+          gameState.done = true;
+          setStatus(`¡Ganan ${gameState.turn === "red" ? "rojas" : "amarillas"}!`);
+        } else if (gameState.cells.every((line) => line.every(Boolean))) {
+          gameState.done = true;
+          setStatus("Empate. ¡A por la revancha!");
+        } else {
+          gameState.turn = gameState.turn === "red" ? "yellow" : "red";
+          setStatus(`Turno de ${gameState.turn === "red" ? "rojas" : "amarillas"}`);
+        }
+      });
+      board.append(cell);
+    }
+  function cellAt(row, column) {
+    return board.children[row * 7 + column];
+  }
+  setStatus(`Turno de ${gameState.turn === "red" ? "rojas" : "amarillas"}`);
+}
+
 /* global module */
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -854,5 +932,7 @@ if (typeof module !== "undefined" && module.exports) {
     moveToFoundation,
     reset,
     getState: () => state,
+    renderTicTacToe,
+    renderConnectFour,
   };
 }
