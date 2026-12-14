@@ -1,4 +1,4 @@
-import { IsEnum, IsNotEmpty, IsString, IsNumber } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsString } from 'class-validator';
 import { GameType } from '@prisma/client';
 
 export class CreateGameDto {

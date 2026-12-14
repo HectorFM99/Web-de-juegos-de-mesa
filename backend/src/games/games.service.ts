@@ -188,11 +188,22 @@ export class GamesService {
       status: game.status,
       isPlayer1: game.player1Id === userId,
       players: {
-        player1: game.player1Id === userId ? 'Tú' : (await this.prisma.user.findUnique({ where: { id: game.player1Id } }))?.username,
-        player2: game.player2Id === userId ? 'Tú' : game.player2Id ? (await this.prisma.user.findUnique({ where: { id: game.player2Id } }))?.username : 'Esperando...',
+        player1: await this.playerLabel(game.player1Id, userId),
+        player2: await this.playerLabel(game.player2Id, userId),
       },
       updatedAt: game.updatedAt,
     })));
+  }
+
+  private async playerLabel(playerId: number | null, userId: number) {
+    if (playerId === userId) {
+      return 'Tú';
+    }
+    if (!playerId) {
+      return 'Esperando...';
+    }
+    const player = await this.prisma.user.findUnique({ where: { id: playerId } });
+    return player?.username;
   }
 
   async sendMessage(userId: number, dto: SendMessageDto) {

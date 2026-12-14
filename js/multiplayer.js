@@ -16,10 +16,10 @@ const SUPABASE_PUBLISHABLE_KEY = window.SOBREMESA_SUPABASE_PUBLISHABLE_KEY || 's
 // Dirección de la API (auto-resuelta: localhost:3000 en local, Render en producción)
 const LOCAL_API_URL = 'http://localhost:3000';
 const PRODUCTION_API_URL = 'https://web-de-juegos-de-mesa.onrender.com';
-const LOCAL_HOSTNAMES = ['localhost', '127.0.0.1', ''];
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '']);
 
 function resolveApiBase(hostname) {
-  return LOCAL_HOSTNAMES.includes(hostname) ? LOCAL_API_URL : PRODUCTION_API_URL;
+  return LOCAL_HOSTNAMES.has(hostname) ? LOCAL_API_URL : PRODUCTION_API_URL;
 }
 
 // getApiBase() disponible globalmente para este módulo (multiplayer.js es autónomo).
@@ -38,7 +38,7 @@ let currentGameId = null;
  * Inicializar conexión a Supabase con Realtime
  */
 function initSupabase() {
-  if (typeof window.supabase === 'undefined' || !window.supabase) {
+  if (!window.supabase) {
     console.warn('Supabase JS client no está cargado. Usando polling como fallback.');
     return false;
   }
@@ -320,7 +320,7 @@ function subscribeToMessages(gameId, callback) {
 /**
  * Fallback: suscribirse a cambios de partida usando polling
  */
-async function subscribePolling(gameId, callback) {
+function subscribePolling(gameId, callback) {
   let lastUpdate = 0;
 
   const poll = async () => {
@@ -339,7 +339,7 @@ async function subscribePolling(gameId, callback) {
     }
   };
 
-  poll();
+  void poll();
 
   return () => {
     currentGameId = null;
@@ -349,7 +349,7 @@ async function subscribePolling(gameId, callback) {
 /**
  * Fallback: suscribirse a nuevos mensajes usando polling
  */
-async function subscribeMessagesPolling(gameId, callback) {
+function subscribeMessagesPolling(gameId, callback) {
   let lastMessageId = 0;
 
   const poll = async () => {
@@ -371,7 +371,7 @@ async function subscribeMessagesPolling(gameId, callback) {
     }
   };
 
-  poll();
+  void poll();
 
   return () => {
     currentGameId = null;

@@ -25,7 +25,7 @@ let onlineGame = {
  * Inicializar Supabase Realtime en la página de juego.
  */
 function initOnlineMode() {
-  if (typeof window.multiplayer === 'undefined') {
+  if (!window.multiplayer) {
     console.error('multiplayer.js no está cargado');
     return false;
   }
@@ -60,7 +60,7 @@ async function createOnlineGame(gameType) {
     }
 
     const result = await window.multiplayer.createGame(
-      gameType.toUpperCase().replace(/-/g, '_'),
+      gameType.toUpperCase().replaceAll('-', '_'),
       JSON.stringify(initialState)
     );
 
@@ -103,7 +103,7 @@ async function joinOnlineGame(gameId) {
       
       // Cargar el estado inicial de la partida
       const gameState = await window.multiplayer.getGame(gameId);
-      if (gameState && gameState.boardState) {
+      if (gameState?.boardState) {
         renderGameFromState(gameState.boardState);
       }
 
@@ -145,7 +145,7 @@ function subscribeToChat() {
   if (!onlineGame.gameId) return;
 
   // Cargar mensajes históricos
-  loadChatHistory();
+  void loadChatHistory();
 
   // Suscribirse a nuevos mensajes
   onlineGame.unsubscribeChat = window.multiplayer.subscribeToMessages(
@@ -303,13 +303,6 @@ async function submitOnlineMove() {
 function leaveOnlineGame() {
   if (!onlineGame.gameId) return;
 
-  try {
-    // Avisar al servidor del abandono (opcional)
-    // await window.multiplayer.resignGame(onlineGame.gameId);
-  } catch (e) {
-    console.error('Error abandonando partida:', e);
-  }
-
   // Limpiar suscripciones
   if (typeof onlineGame.unsubscribe === 'function') {
     onlineGame.unsubscribe();
@@ -351,9 +344,7 @@ if (typeof document !== 'undefined') {
         initOnlineMode();
       }
     });
-  } else {
-    if (document.getElementById('online-panel')) {
-      initOnlineMode();
-    }
+  } else if (document.getElementById('online-panel')) {
+    initOnlineMode();
   }
 }
