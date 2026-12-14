@@ -300,7 +300,7 @@ async function submitOnlineMove() {
 /**
  * Abandonar la partida.
  */
-async function leaveOnlineGame() {
+function leaveOnlineGame() {
   if (!onlineGame.gameId) return;
 
   try {

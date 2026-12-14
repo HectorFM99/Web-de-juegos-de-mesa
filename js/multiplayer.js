@@ -231,7 +231,7 @@ async function getMessages(gameId) {
 /**
  * Suscribirse a cambios en tiempo real de la partida (tablero + turno)
  */
-async function subscribeToGameUpdates(gameId, callback) {
+function subscribeToGameUpdates(gameId, callback) {
   if (!supabase) {
     console.warn('Supabase no inicializado, usando polling como fallback');
     return subscribePolling(gameId, callback);
@@ -277,7 +277,7 @@ async function subscribeToGameUpdates(gameId, callback) {
 /**
  * Suscribirse a nuevos mensajes de chat en tiempo real
  */
-async function subscribeToMessages(gameId, callback) {
+function subscribeToMessages(gameId, callback) {
   if (!supabase) {
     return subscribeMessagesPolling(gameId, callback);
   }
@@ -381,7 +381,7 @@ async function subscribeMessagesPolling(gameId, callback) {
 /**
  * Abandonar partida y limpiar estado
  */
-async function leaveGame() {
+function leaveGame() {
   currentGameId = null;
   if (realtimeChannel && supabase) {
     supabase.removeChannel(realtimeChannel);
