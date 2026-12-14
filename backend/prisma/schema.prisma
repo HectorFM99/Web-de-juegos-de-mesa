@@ -19,6 +19,10 @@ model User {
   createdAt   DateTime @default(now()) @map("createdat")
   matches     Match[]
 
+  gamesAsPlayer1 Game[] @relation("UserAsPlayer1")
+  gamesAsPlayer2 Game[] @relation("UserAsPlayer2")
+  chatMessages   ChatMessage[]
+
   @@map("users")
 }
 
@@ -32,4 +36,52 @@ model Match {
   createdAt DateTime @default(now())
 
   @@map("matches")
+}
+
+model Game {
+  id          String    @id @default(uuid())
+  gameType    GameType
+  status      GameStatus @default(WAITING)
+  currentTurn Int        @default(0) // 0 = player1, 1 = player2
+  boardState  Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  player1Id Int
+  player2Id Int?
+  player1   User @relation("UserAsPlayer1", fields: [player1Id], references: [id])
+  player2   User? @relation("UserAsPlayer2", fields: [player2Id], references: [id])
+
+  chatMessages ChatMessage[]
+
+  @@map("games")
+}
+
+enum GameType {
+  TIC_TAC_TOE
+  CONNECT_FOUR
+  MEMORY
+  CHECKERS
+  CHESS
+  SOLITAIRE
+}
+
+enum GameStatus {
+  WAITING   // Esperando jugador 2
+  PLAYING   // En juego
+  FINISHED  // Partida terminada
+}
+
+model ChatMessage {
+  id        Int      @id @default(autoincrement())
+  gameId    String
+  userId    Int
+  message   String
+  createdAt DateTime @default(now())
+
+  game   Game  @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user   User  @relation(fields: [userId], references: [id])
+
+  @@index([gameId])
+  @@map("chat_messages")
 }

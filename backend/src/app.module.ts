@@ -8,6 +8,7 @@ import { AuthModule } from './auth/auth.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { AdminModule } from './admin/admin.module';
 import { MatchesModule } from './matches/matches.module';
+import { GamesModule } from './games/games.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { MatchesModule } from './matches/matches.module';
     AuthModule,
     AdminModule,
     MatchesModule,
+    GamesModule,
   ],
   controllers: [AppController],
   providers: [

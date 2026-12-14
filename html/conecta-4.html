@@ -8,10 +8,13 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/game.css">
-    <script src="../js/game.js" defer>
-    </script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
+    <script src="../js/config.js"></script>
+    <script src="../js/game.js" defer></script>
+    <script src="../js/multiplayer.js" defer></script>
+    <script src="../js/game-online.js" defer></script>
     <script src="../js/auth-guard.js?v=2" defer></script>
-      <link rel="stylesheet" href="../css/theme.css">
+    <link rel="stylesheet" href="../css/theme.css">
     <script src="../js/theme.js" defer></script>
   </head>
   <body data-game="connect-four">
@@ -30,14 +33,53 @@
         <h1>Conecta 4</h1>
         <p>Deja caer tus fichas y consigue cuatro en línea.</p>
       </section>
-      <section class="play-area">
-        <div class="game-toolbar">
-          <p id="status" aria-live="polite">Turno de rojas</p>
-          <button class="reset-button" id="reset">Nueva partida</button>
-        </div>
-        <div id="board" class="board connect-game-board" aria-label="Tablero de Conecta 4">
-        </div>
-      </section>
+      
+      <div style="display: grid; grid-template-columns: 1fr 320px; gap: 2rem; align-items: start; max-width: 100%;">
+        <!-- Juego local -->
+        <section class="play-area" id="local-game">
+          <div class="game-toolbar">
+            <p id="status" aria-live="polite">Turno de rojas</p>
+            <button class="reset-button" id="reset">Nueva partida</button>
+          </div>
+          <div id="board" class="board connect-game-board" aria-label="Tablero de Conecta 4"></div>
+        </section>
+
+        <!-- Panel multijugador (oculto por defecto) -->
+        <aside id="online-panel" hidden style="display: none; border: 1px solid #ddd; border-radius: 8px; padding: 1rem; background: #f9f7f4;">
+          <h3 style="margin: 0 0 1rem 0; font-size: 14px; font-weight: 600;">PARTIDA ONLINE</h3>
+          
+          <!-- Lobby -->
+          <div id="online-lobby" style="display: flex; flex-direction: column; gap: 0.75rem;">
+            <div>
+              <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">Crear partida</label>
+              <button onclick="window.createOnlineGame?.('connect-four')" class="button button-primary" style="width: 100%; font-size: 12px; padding: 8px;">Crear</button>
+            </div>
+            <div>
+              <label style="display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px;">O unirse</label>
+              <input type="text" id="online-game-id" placeholder="Código de partida" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 12px; box-sizing: border-box; margin-bottom: 4px;">
+              <button onclick="const id = document.getElementById('online-game-id').value; window.joinOnlineGame?.(id);" class="button button-secondary" style="width: 100%; font-size: 12px; padding: 8px;">Unirse</button>
+            </div>
+          </div>
+
+          <!-- Juego online -->
+          <div id="online-game" hidden style="display: none; flex-direction: column; gap: 0.75rem;">
+            <div style="font-size: 12px; padding: 0.5rem; background: #e8f5e9; border-radius: 4px;">
+              <strong id="online-game-code">-</strong>
+              <button onclick="window.leaveOnlineGame?.(); document.getElementById('online-lobby').hidden = false; document.getElementById('online-game').hidden = true; document.getElementById('local-game').id = 'board';" style="float: right; padding: 2px 6px; font-size: 10px; border: none; background: #c8e6c9; cursor: pointer; border-radius: 3px;">Salir</button>
+            </div>
+
+            <!-- Chat -->
+            <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+              <label style="font-size: 11px; font-weight: 600;">Chat</label>
+              <div id="online-messages" style="height: 150px; overflow-y: auto; border: 1px solid #ddd; border-radius: 4px; padding: 0.5rem; font-size: 11px; background: #fff;"></div>
+              <div style="display: flex; gap: 4px;">
+                <input type="text" id="online-message-input" placeholder="Mensaje..." style="flex: 1; padding: 6px; border: 1px solid #ddd; border-radius: 3px; font-size: 11px;" onkeypress="if (event.key === 'Enter') { window.sendChatMessage?.(this.value); this.value = ''; }">
+                <button onclick="const inp = document.getElementById('online-message-input'); window.sendChatMessage?.(inp.value); inp.value = '';" style="padding: 6px 10px; background: #26382a; color: white; border: none; border-radius: 3px; font-size: 11px; cursor: pointer;">Enviar</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
     </main>
   </body>
 </html>
