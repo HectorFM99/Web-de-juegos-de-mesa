@@ -335,6 +335,7 @@ async function leaveOnlineGame() {
 window.initOnlineMode = initOnlineMode;
 window.createOnlineGame = createOnlineGame;
 window.joinOnlineGame = joinOnlineGame;
+window.submitOnlineMove = submitOnlineMove;
 window.sendChatMessage = sendChatMessage;
 window.leaveOnlineGame = leaveOnlineGame;
 window.loadChatHistory = loadChatHistory;

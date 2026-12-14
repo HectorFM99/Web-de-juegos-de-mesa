@@ -57,7 +57,7 @@ async function createGame(gameType, boardState) {
     return null;
   }
 
-  const apiBase = getApiBase();
+  const apiBase = window.getApiBase();
   const response = await fetch(`${apiBase}/games`, {
     method: 'POST',
     headers: {
@@ -90,7 +90,7 @@ async function joinGame(gameId) {
     return null;
   }
 
-  const apiBase = getApiBase();
+  const apiBase = window.getApiBase();
   const response = await fetch(`${apiBase}/games/${gameId}/join`, {
     method: 'POST',
     headers: {
@@ -116,7 +116,7 @@ async function getGame(gameId) {
   const token = localStorage.getItem('sobremesa_token');
   if (!token) return null;
 
-  const apiBase = getApiBase();
+  const apiBase = window.getApiBase();
   const response = await fetch(`${apiBase}/games/${gameId}`, {
     headers: {
       'Authorization': `Bearer ${token}`
@@ -130,11 +130,11 @@ async function getGame(gameId) {
 /**
  * Obtener partidas activas del usuario
  */
-async function getActiveGames(userId) {
+async function getActiveGames() {
   const token = localStorage.getItem('sobremesa_token');
   if (!token) return [];
 
-  const apiBase = getApiBase();
+  const apiBase = window.getApiBase();
   const response = await fetch(`${apiBase}/games`, {
     headers: {
       'Authorization': `Bearer ${token}`
@@ -155,7 +155,7 @@ async function submitMove(gameId, playerId, moveData) {
     return null;
   }
 
-  const apiBase = getApiBase();
+  const apiBase = window.getApiBase();
   const response = await fetch(`${apiBase}/games/move`, {
     method: 'POST',
     headers: {
@@ -188,7 +188,7 @@ async function sendMessage(gameId, message) {
     return null;
   }
 
-  const apiBase = getApiBase();
+  const apiBase = window.getApiBase();
   const response = await fetch(`${apiBase}/games/${gameId}/messages`, {
     method: 'POST',
     headers: {
@@ -217,7 +217,7 @@ async function getMessages(gameId) {
   const token = localStorage.getItem('sobremesa_token');
   if (!token) return [];
 
-  const apiBase = getApiBase();
+  const apiBase = window.getApiBase();
   const response = await fetch(`${apiBase}/games/${gameId}/messages`, {
     headers: {
       'Authorization': `Bearer ${token}`
