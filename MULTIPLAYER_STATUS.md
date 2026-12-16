@@ -13,16 +13,20 @@ Setup, arquitectura y pruebas: ver [MULTIPLAYER_SETUP.md](MULTIPLAYER_SETUP.md).
 - [x] Chat sin `innerHTML` (todo por `textContent`) y con un máximo de 500 caracteres
 - [x] Rate limit propio para `/games` (120/min)
 - [x] Eliminada la página antigua `html/multiplayer.html`
+- [x] Matchmaking («Buscar rival») sin entrar nunca en partidas a medias, terminadas o privadas
+- [x] Código revocado al terminar la partida (410)
+- [x] Perfil con foto (128×128, en la base de datos) y estadísticas por juego; icono de usuario con menú en todas las páginas de juego y en la portada
 - [x] Tests: frontend (`npm test`) y backend (`cd backend && npm test`)
 
 ## Pendiente
 
-- [ ] Supabase: ejecutar el `REVOKE` / `DROP TABLE` de la publicación (ver setup) y revisar la opción de canales públicos
-- [ ] Desplegar el backend en Render (`DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL`)
-- [ ] Prueba de extremo a extremo en producción con dos cuentas
+- [ ] Supabase: ejecutar la migración `20261216000000_profile_stats_matchmaking` (ver setup)
+- [ ] Redeploy del backend en Render tras mergear
+- [ ] Prueba con dos cuentas: buscar rival, jugar, ver el perfil y subir una foto
 
 ## Ideas futuras
 
 - Damas y Ajedrez online (añadir sus reglas en `game-rules.ts`)
 - Lista de «mis partidas» en el panel (el endpoint `GET /games` ya existe)
+- Menú de usuario también en `admin.html` (ahora tiene su propio botón de cerrar sesión)
 - Revancha con un clic, historial y ranking

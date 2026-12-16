@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mi perfil — La Sobremesa</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="../css/game.css">
+    <link rel="stylesheet" href="../css/user-menu.css">
+    <link rel="stylesheet" href="../css/profile.css">
+    <link rel="stylesheet" href="../css/theme.css">
+    <script src="../js/config.js" defer></script>
+    <script src="../js/auth-guard.js?v=3" defer></script>
+    <script src="../js/api.js" defer></script>
+    <script src="../js/user-menu.js" defer></script>
+    <script src="../js/profile.js" defer></script>
+    <script src="../js/theme.js" defer></script>
+  </head>
+  <body>
+    <header class="game-header">
+      <a class="brand" href="../index.html">
+        <span class="brand-mark">✳</span>
+        <span>la sobremesa<small>JUEGOS PARA COMPARTIR</small>
+        </span>
+      </a>
+      <a class="back-link" href="../index.html#juegos">← Volver a los juegos</a>
+      <button class="theme-toggle" type="button" aria-pressed="false"><span aria-hidden="true">☾</span> Modo oscuro</button>
+      <div id="user-menu" class="user-menu"></div>
+    </header>
+    <main class="game-page profile-page">
+      <section class="game-heading">
+        <p class="eyebrow">TU MESA</p>
+        <h1>Mi perfil</h1>
+      </section>
+
+      <section class="profile-card" aria-labelledby="profile-name">
+        <div id="profile-avatar" class="profile-avatar" aria-hidden="true"></div>
+        <div class="profile-info">
+          <h2 id="profile-name">…</h2>
+          <p id="profile-email" class="profile-email"></p>
+          <p id="profile-since" class="profile-since"></p>
+          <div class="profile-actions">
+            <label class="profile-button" for="profile-avatar-input">Cambiar foto</label>
+            <input id="profile-avatar-input" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+            <button id="profile-avatar-remove" class="profile-link" type="button" hidden>Quitar foto</button>
+          </div>
+          <p id="profile-message" class="profile-message" role="status" hidden></p>
+        </div>
+      </section>
+
+      <section class="stats-card" aria-labelledby="stats-title">
+        <h2 id="stats-title">Partidas online</h2>
+        <div id="stats-tabs" class="stats-tabs" role="tablist" aria-label="Juegos con modo online"></div>
+        <div id="stats-panel" class="stats-panel" role="tabpanel"></div>
+      </section>
+    </main>
+  </body>
+</html>

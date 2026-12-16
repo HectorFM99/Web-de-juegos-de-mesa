@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { GamesService } from './games.service';
 import { CreateGameDto } from './dto/create-game.dto';
 import { SubmitMoveDto } from './dto/submit-move.dto';
 import { SendMessageDto } from './dto/send-message.dto';
+import { FindMatchDto } from './dto/find-match.dto';
 
 /**
  * El límite global (10 peticiones/min) protege login y registro, pero una partida online
@@ -28,6 +29,17 @@ export class GamesController {
     return this.gamesService.submitMove(req.user.id, dto);
   }
 
+  /** Busca rival; mientras se espera, el cliente vuelve a llamar cada pocos segundos. */
+  @Post('matchmaking')
+  async findMatch(@Req() req: any, @Body() dto: FindMatchDto) {
+    return this.gamesService.findMatch(req.user.id, dto.gameType, dto.waitingGameId);
+  }
+
+  @Get('stats')
+  async getStats(@Req() req: any) {
+    return this.gamesService.getStats(req.user.id);
+  }
+
   @Get()
   async getActiveGames(@Req() req: any) {
     return this.gamesService.getActiveGames(req.user.id);
@@ -39,8 +51,12 @@ export class GamesController {
   }
 
   @Get(':gameId')
-  async getGame(@Req() req: any, @Param('gameId', ParseUUIDPipe) gameId: string) {
-    return this.gamesService.getGame(gameId, req.user.id);
+  async getGame(
+    @Req() req: any,
+    @Param('gameId', ParseUUIDPipe) gameId: string,
+    @Query('final') final?: string,
+  ) {
+    return this.gamesService.getGame(gameId, req.user.id, final === '1');
   }
 
   @Patch(':gameId/resign')

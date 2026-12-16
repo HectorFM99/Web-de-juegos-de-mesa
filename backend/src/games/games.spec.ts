@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   NotFoundException,
 } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
@@ -19,6 +20,7 @@ import { CreateGameDto } from './dto/create-game.dto';
 import { JoinGameDto } from './dto/join-game.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 import { SubmitMoveDto } from './dto/submit-move.dto';
+import { FindMatchDto } from './dto/find-match.dto';
 import { initialBoard } from './game-rules';
 
 const GAME_ID = '11111111-1111-4111-8111-111111111111';
@@ -32,6 +34,7 @@ type Game = {
   player1Id: number;
   player2Id: number | null;
   updatedAt?: Date;
+  winnerId?: number | null;
   player1?: { id: number; username: string } | null;
   player2?: { id: number; username: string } | null;
 };
@@ -51,7 +54,7 @@ function baseGame(overrides: Partial<Game> = {}): Game {
 
 function makePrisma(
   game: Game | null = baseGame(),
-  extra: { games?: Game[]; users?: Record<number, string>; updatedCount?: number } = {},
+  extra: { games?: Game[]; users?: Record<number, string>; updatedCount?: number | number[] } = {},
 ) {
   const calls: Record<string, unknown[]> = {};
   const push = (name: string, args: unknown) => {
@@ -75,7 +78,8 @@ function makePrisma(
       },
       updateMany: async (args: unknown) => {
         push('updateMany', args);
-        return { count: extra.updatedCount ?? 1 };
+        const counts = extra.updatedCount;
+        return { count: Array.isArray(counts) ? (counts.shift() ?? 1) : (counts ?? 1) };
       },
       findMany: async (args: unknown) => {
         push('findMany', args);
@@ -117,7 +121,7 @@ test('createGame genera el tablero inicial en el servidor', async () => {
     message: 'Partida creada. Esperando jugador 2...',
   });
   assert.deepStrictEqual(calls.create[0], {
-    data: { gameType: 'CONNECT_FOUR', boardState: initialBoard('CONNECT_FOUR'), player1Id: 1 },
+    data: { gameType: 'CONNECT_FOUR', isPublic: false, boardState: initialBoard('CONNECT_FOUR'), player1Id: 1 },
   });
 });
 
@@ -147,6 +151,14 @@ test('joinGame valida la partida antes de unir al jugador 2', async () => {
 
   // Otro usuario ocupó el hueco entre la lectura y la escritura.
   await assert.rejects(makePrisma(waiting, { updatedCount: 0 }).service.joinGame(3, GAME_ID), ConflictException);
+});
+
+test('getGame revoca las partidas terminadas salvo para ver el resultado final', async () => {
+  const finished = baseGame({ status: GameStatus.FINISHED, winnerId: 1 });
+  await assert.rejects(makePrisma(finished).service.getGame(GAME_ID, 1), GoneException);
+  await assert.rejects(makePrisma(finished).service.getGame(GAME_ID, 9, true), ForbiddenException);
+  const res = await makePrisma(finished).service.getGame(GAME_ID, 2, true);
+  assert.deepStrictEqual([res.status, res.isMyTurn, res.winnerId], [GameStatus.FINISHED, false, 1]);
 });
 
 test('getGame solo lo ven los jugadores y calcula el turno', async () => {
@@ -234,9 +246,23 @@ test('submitMove cierra la partida cuando alguien gana', async () => {
   const res = await service.submitMove(2, { gameId: GAME_ID, position: 0 } as SubmitMoveDto);
   assert.strictEqual(res.status, GameStatus.FINISHED);
   assert.strictEqual((res.boardState as { winner: string }).winner, 'yellow');
-  const update = calls.updateMany[0] as { data: { currentTurn: number; status: GameStatus } };
+  const update = calls.updateMany[0] as {
+    data: { currentTurn: number; status: GameStatus; winnerId: number | null; finishedAt: Date };
+  };
   assert.strictEqual(update.data.status, GameStatus.FINISHED);
   assert.strictEqual(update.data.currentTurn, 1);
+  assert.strictEqual(update.data.winnerId, 2);
+  assert.ok(update.data.finishedAt instanceof Date);
+});
+
+test('submitMove guarda el empate sin ganador', async () => {
+  // X O X / X O O / O X _  → X juega en 8 y empata
+  const board = { ...initialBoard('TIC_TAC_TOE'), cells: ['X', 'O', 'X', 'X', 'O', 'O', 'O', 'X', ''] };
+  const { service, calls } = makePrisma(baseGame({ boardState: board }));
+  const res = await service.submitMove(1, { gameId: GAME_ID, position: 8 } as SubmitMoveDto);
+  assert.strictEqual(res.status, GameStatus.FINISHED);
+  const update = calls.updateMany[0] as { data: { winnerId: number | null } };
+  assert.strictEqual(update.data.winnerId, null);
 });
 
 test('submitMove no pisa una jugada concurrente', async () => {
@@ -244,22 +270,34 @@ test('submitMove no pisa una jugada concurrente', async () => {
   await assert.rejects(service.submitMove(1, { gameId: GAME_ID, position: 0 } as SubmitMoveDto), ConflictException);
 });
 
-test('resignGame termina la partida y devuelve el ganador', async () => {
+test('resignGame da la victoria al rival y guarda el ganador', async () => {
   await assert.rejects(makePrisma(null).service.resignGame(GAME_ID, 1), NotFoundException);
   await assert.rejects(makePrisma().service.resignGame(GAME_ID, 9), ForbiddenException);
+  await assert.rejects(
+    makePrisma(baseGame({ status: GameStatus.FINISHED })).service.resignGame(GAME_ID, 1),
+    /ya terminó/,
+  );
 
   const { service, calls } = makePrisma();
   assert.deepStrictEqual(await service.resignGame(GAME_ID, 1), {
     message: 'Partida finalizada por abandono',
     winner: 'bob',
   });
-  assert.deepStrictEqual(calls.update[0], { where: { id: GAME_ID }, data: { status: GameStatus.FINISHED } });
+  const update = calls.updateMany[0] as { where: unknown; data: { status: GameStatus; winnerId: number } };
+  assert.deepStrictEqual(update.where, { id: GAME_ID, status: GameStatus.PLAYING });
+  assert.deepStrictEqual([update.data.status, update.data.winnerId], [GameStatus.FINISHED, 2]);
 
   assert.strictEqual((await makePrisma().service.resignGame(GAME_ID, 2)).winner, 'ana');
-  const alone = makePrisma(baseGame({ player2Id: null }));
-  assert.strictEqual((await alone.service.resignGame(GAME_ID, 1)).winner, null);
   const ghost = makePrisma(baseGame(), { users: {} });
   assert.strictEqual((await ghost.service.resignGame(GAME_ID, 1)).winner, null);
+  await assert.rejects(makePrisma(baseGame(), { updatedCount: 0 }).service.resignGame(GAME_ID, 1), ConflictException);
+});
+
+test('resignGame sin rival cancela la partida sin ganador', async () => {
+  const alone = makePrisma(baseGame({ status: GameStatus.WAITING, player2Id: null }));
+  assert.deepStrictEqual(await alone.service.resignGame(GAME_ID, 1), { message: 'Partida cancelada', winner: null });
+  const update = alone.calls.updateMany[0] as { data: { winnerId: number | null } };
+  assert.strictEqual(update.data.winnerId, null);
 });
 
 test('getActiveGames etiqueta a los jugadores', async () => {
@@ -330,6 +368,8 @@ test('GamesController delega en el servicio con el usuario autenticado', async (
     getActiveGames: record('getActiveGames'),
     sendMessage: record('sendMessage'),
     getMessages: record('getMessages'),
+    findMatch: record('findMatch'),
+    getStats: record('getStats'),
   };
   const controller = new GamesController(service as never);
   const req = { user: { id: 4 } };
@@ -342,7 +382,13 @@ test('GamesController delega en el servicio con el usuario autenticado', async (
   await controller.joinGame(req, GAME_ID);
   assert.deepStrictEqual(calls.joinGame, [4, GAME_ID]);
   await controller.getGame(req, GAME_ID);
-  assert.deepStrictEqual(calls.getGame, [GAME_ID, 4]);
+  assert.deepStrictEqual(calls.getGame, [GAME_ID, 4, false]);
+  await controller.getGame(req, GAME_ID, '1');
+  assert.deepStrictEqual(calls.getGame, [GAME_ID, 4, true]);
+  await controller.findMatch(req, { gameType: 'CONNECT_FOUR', waitingGameId: GAME_ID } as FindMatchDto);
+  assert.deepStrictEqual(calls.findMatch, [4, 'CONNECT_FOUR', GAME_ID]);
+  await controller.getStats(req);
+  assert.deepStrictEqual(calls.getStats, [4]);
   await controller.submitMove(req, move);
   assert.deepStrictEqual(calls.submitMove, [4, move]);
   await controller.resignGame(req, GAME_ID);
@@ -377,6 +423,12 @@ test('los DTO validan la entrada', async () => {
   assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: GAME_ID, position: 0 }), []);
   assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: 'x', position: -1 }), ['gameId', 'position']);
   assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: GAME_ID, position: 1.5 }), ['position']);
+
+  assert.deepStrictEqual(await errorsFor(FindMatchDto, { gameType: 'CONNECT_FOUR' }), []);
+  assert.deepStrictEqual(await errorsFor(FindMatchDto, { gameType: 'CHESS', waitingGameId: 'x' }), [
+    'gameType',
+    'waitingGameId',
+  ]);
 
   assert.deepStrictEqual(await errorsFor(SendMessageDto, { message: 'hola' }), []);
   assert.deepStrictEqual(await errorsFor(SendMessageDto, { message: '' }), ['message']);
