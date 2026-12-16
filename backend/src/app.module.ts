@@ -9,6 +9,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AdminModule } from './admin/admin.module';
 import { MatchesModule } from './matches/matches.module';
 import { GamesModule } from './games/games.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { GamesModule } from './games/games.module';
     AdminModule,
     MatchesModule,
     GamesModule,
+    UsersModule,
   ],
   controllers: [AppController],
   providers: [

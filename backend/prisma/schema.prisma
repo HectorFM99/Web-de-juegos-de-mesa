@@ -8,19 +8,21 @@ generator client {
 }
 
 model User {
-  id          Int      @id @default(autoincrement())
-  username    String   @unique
-  email       String   @unique
-  password    String
-  role        String   @default("USER") // USER | ADMIN
-  banned      Boolean  @default(false)
-  bannedAt    DateTime?
+  id           Int       @id @default(autoincrement())
+  username     String    @unique
+  email        String    @unique
+  password     String
+  role         String    @default("USER") // USER | ADMIN
+  banned       Boolean   @default(false)
+  bannedAt     DateTime?
   bannedReason String?
-  createdAt   DateTime @default(now()) @map("createdat")
-  matches     Match[]
+  avatar       String? // Foto de perfil 128×128 como data URL (webp/jpeg/png)
+  createdAt    DateTime  @default(now()) @map("createdat")
+  matches      Match[]
 
-  gamesAsPlayer1 Game[] @relation("UserAsPlayer1")
-  gamesAsPlayer2 Game[] @relation("UserAsPlayer2")
+  gamesAsPlayer1 Game[]        @relation("UserAsPlayer1")
+  gamesAsPlayer2 Game[]        @relation("UserAsPlayer2")
+  gamesWon       Game[]        @relation("GameWinner")
   chatMessages   ChatMessage[]
 
   @@map("users")
@@ -39,21 +41,26 @@ model Match {
 }
 
 model Game {
-  id          String    @id @default(uuid())
+  id          String     @id @default(uuid())
   gameType    GameType
   status      GameStatus @default(WAITING)
   currentTurn Int        @default(0) // 0 = player1, 1 = player2
   boardState  Json?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  finishedAt  DateTime?
+  isPublic    Boolean    @default(false) // true = creada por matchmaking
 
   player1Id Int
   player2Id Int?
-  player1   User @relation("UserAsPlayer1", fields: [player1Id], references: [id])
+  player1   User  @relation("UserAsPlayer1", fields: [player1Id], references: [id])
   player2   User? @relation("UserAsPlayer2", fields: [player2Id], references: [id])
+  winnerId  Int? // null en partidas terminadas = empate (o cancelada sin rival)
+  winner    User? @relation("GameWinner", fields: [winnerId], references: [id])
 
   chatMessages ChatMessage[]
 
+  @@index([status, isPublic, gameType])
   @@map("games")
 }
 
@@ -67,9 +74,9 @@ enum GameType {
 }
 
 enum GameStatus {
-  WAITING   // Esperando jugador 2
-  PLAYING   // En juego
-  FINISHED  // Partida terminada
+  WAITING // Esperando jugador 2
+  PLAYING // En juego
+  FINISHED // Partida terminada
 }
 
 model ChatMessage {
@@ -79,8 +86,8 @@ model ChatMessage {
   message   String
   createdAt DateTime @default(now())
 
-  game   Game  @relation(fields: [gameId], references: [id], onDelete: Cascade)
-  user   User  @relation(fields: [userId], references: [id])
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
 
   @@index([gameId])
   @@map("chat_messages")
