@@ -545,3 +545,45 @@ h1 {
     padding: 14px;
   }
 }
+.online-hint,
+.online-divider {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.online-divider {
+  margin-top: var(--space-xs);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--line);
+  font-weight: 700;
+}
+.online-searching {
+  padding: var(--space-md) 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xs);
+  text-align: center;
+}
+.online-searching p {
+  margin: 0;
+  font-weight: 700;
+}
+.online-spinner {
+  width: 28px;
+  height: 28px;
+  border: 3px solid var(--line);
+  border-top-color: var(--rust);
+  border-radius: 50%;
+  animation: online-spin 0.9s linear infinite;
+}
+@keyframes online-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .online-spinner {
+    animation-duration: 3s;
+  }
+}

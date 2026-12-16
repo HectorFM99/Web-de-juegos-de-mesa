@@ -7,6 +7,9 @@ const IDS = [
   "online-toggle",
   "online-panel",
   "online-lobby",
+  "online-search",
+  "online-searching",
+  "online-cancel-search",
   "online-create",
   "online-join-form",
   "online-game-id",
@@ -24,6 +27,14 @@ const IDS = [
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Espera (hasta 2 s) a que se cumpla una condición que depende de temporizadores. */
+async function waitFor(condition) {
+  for (let i = 0; i < 400 && !condition(); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.ok(condition(), "la condición no se cumplió a tiempo");
 }
 
 function makeElement(tag = "div") {
@@ -102,6 +113,7 @@ function makeMultiplayer(overrides = {}) {
     sendMessage: record("sendMessage", async () => ({})),
     submitMove: record("submitMove", async () => ({})),
     resignGame: record("resignGame", async () => ({})),
+    findMatch: record("findMatch", async () => ({ gameId: GAME_ID, matched: false, status: "WAITING" })),
     subscribe: record("subscribe", (gameId, onChange) => {
       subscription.onChange = onChange;
       return subscription;
@@ -123,7 +135,7 @@ function makeBoardApi() {
 }
 
 /** Carga game-online.js con un DOM falso. */
-function load({ mp, game = "tic-tac-toe", ids = IDS, readyState = "complete", user = { id: 7 }, boardApi } = {}) {
+function load({ mp, game = "tic-tac-toe", ids = IDS, readyState = "complete", user = { id: 7 }, boardApi, options } = {}) {
   const elements = Object.fromEntries(ids.map((id) => [id, makeElement()]));
   const domListeners = {};
   const board = boardApi ?? makeBoardApi();
@@ -140,7 +152,8 @@ function load({ mp, game = "tic-tac-toe", ids = IDS, readyState = "complete", us
   global.window = { multiplayer: mp, sobremesaBoard: board.api };
   delete require.cache[require.resolve(MODULE_PATH)];
   const mod = require(MODULE_PATH);
-  return { mod, elements, domListeners, board, controller: global.window.onlineGame };
+  const controller = options ? mod.initOnline(options) : global.window.onlineGame;
+  return { mod, elements, domListeners, board, controller };
 }
 
 test.beforeEach(() => {
@@ -156,7 +169,8 @@ test("statusText describe cada estado de la partida", () => {
   const { mod } = load({ mp: makeMultiplayer().mp });
   const tic = mod.ONLINE_GAMES["tic-tac-toe"];
   const c4 = mod.ONLINE_GAMES["connect-four"];
-  assert.match(mod.statusText(playingGame({ status: "WAITING" }), tic), /Esperando rival/);
+  assert.match(mod.statusText(playingGame({ status: "WAITING" }), tic), /comparte el código/);
+  assert.strictEqual(mod.statusText(playingGame({ status: "WAITING", isPublic: true }), tic), "Buscando rival…");
   assert.strictEqual(mod.statusText(playingGame(), tic), "Tu turno (juegas con X)");
   assert.strictEqual(mod.statusText(playingGame({ myIndex: 1 }), c4), "Tu turno (juegas con amarillas)");
   assert.strictEqual(mod.statusText(playingGame({ isMyTurn: false }), tic), "Turno del rival…");
@@ -164,8 +178,13 @@ test("statusText describe cada estado de la partida", () => {
   assert.strictEqual(mod.statusText(finished({ done: true, winner: "X" }), tic), "¡Has ganado!");
   assert.match(mod.statusText(finished({ done: true, winner: "X" }, 1), tic), /Has perdido/);
   assert.match(mod.statusText(finished({ done: true, winner: null }), tic), /Empate/);
-  assert.match(mod.statusText(finished({ done: false, winner: null }), tic), /abandono/);
-  assert.match(mod.statusText(playingGame({ status: "FINISHED", boardState: undefined }), tic), /abandono/);
+  assert.strictEqual(mod.statusText(finished({ done: false, winner: null }), tic), "Partida cancelada.");
+  assert.strictEqual(mod.statusText(playingGame({ status: "FINISHED", boardState: undefined }), tic), "Partida cancelada.");
+  const resigned = (winnerId, myIndex) =>
+    playingGame({ status: "FINISHED", myIndex, winnerId, boardState: { done: false, winner: null } });
+  assert.match(mod.statusText(resigned(7, 0), tic), /Has ganado! Tu rival abandonó/);
+  assert.strictEqual(mod.statusText(resigned(7, 1), tic), "Has abandonado la partida.");
+  assert.strictEqual(mod.statusText({ ...resigned(7, 1), players: undefined }, tic), "Has abandonado la partida.");
 });
 
 test("playersText muestra los nombres o el hueco libre", () => {
@@ -271,7 +290,7 @@ test("unirse a una partida ajena llama a join y avisa al rival", async () => {
     getGame: async () => {
       if (first) {
         first = false;
-        throw new Error("No tienes permiso");
+        throw Object.assign(new Error("No tienes permiso"), { status: 403 });
       }
       return playingGame({ myIndex: 1, isMyTurn: false });
     },
@@ -294,7 +313,7 @@ test("unirse a una partida propia la retoma sin volver a unirse", async () => {
 
 test("si join falla se muestra el error", async () => {
   const { mp } = makeMultiplayer({
-    getGame: async () => Promise.reject(new Error("403")),
+    getGame: async () => Promise.reject(Object.assign(new Error("No tienes permiso"), { status: 403 })),
     joinGame: async () => Promise.reject(new Error("La partida ya tiene jugador 2")),
   });
   const { controller, elements } = load({ mp });
@@ -453,5 +472,147 @@ test("funciona sin usuario guardado ni elementos opcionales", async () => {
   const { controller } = load({ mp, user: undefined, ids: IDS.filter((id) => !optional.has(id)) });
   await controller.create();
   await controller.leave();
+  assert.strictEqual(controller.session.gameId, null);
+});
+
+test("una partida terminada no se puede abrir por código", async () => {
+  const { mp, calls } = makeMultiplayer({
+    getGame: async () => Promise.reject(Object.assign(new Error("La partida ya terminó"), { status: 410 })),
+  });
+  const { controller, elements } = load({ mp });
+  await controller.join(GAME_ID);
+  assert.strictEqual(elements["online-error"].textContent, "La partida ya terminó");
+  assert.strictEqual(calls.joinGame, undefined);
+  assert.strictEqual(controller.session.gameId, null);
+});
+
+test("durante la partida se pide el estado final y al terminar solo queda volver al lobby", async () => {
+  const getGameArgs = [];
+  const { mp } = makeMultiplayer({
+    getGame: async (...args) => {
+      getGameArgs.push(args);
+      return playingGame({ status: "FINISHED", boardState: { done: true, winner: "X" } });
+    },
+  });
+  const { controller, elements, board } = load({ mp });
+  await controller.create();
+  assert.deepStrictEqual(getGameArgs[0], [GAME_ID, { final: true }]);
+  assert.strictEqual(board.renders.at(-1).options.statusText, "¡Has ganado!");
+  assert.strictEqual(elements["online-leave"].textContent, "Volver al lobby");
+  assert.strictEqual(elements["online-copy"].hidden, true);
+});
+
+test("buscar rival espera, mantiene viva la búsqueda y entra al emparejar", async () => {
+  const results = [
+    { gameId: GAME_ID, matched: false, status: "WAITING" },
+    { gameId: GAME_ID, matched: true, status: "PLAYING" },
+  ];
+  const { mp, calls, subscription } = makeMultiplayer({
+    findMatch: async (...args) => {
+      calls.findMatch ??= [];
+      calls.findMatch.push(args);
+      return results.shift();
+    },
+  });
+  const { controller, elements } = load({ mp, options: { searchIntervalMs: 60000 } });
+
+  elements["online-search"].fire("click");
+  await waitFor(() => controller.search.gameId === GAME_ID);
+  assert.strictEqual(elements["online-searching"].hidden, false);
+  assert.strictEqual(elements["online-lobby"].hidden, true);
+  assert.deepStrictEqual(calls.findMatch[0], ["TIC_TAC_TOE", null]);
+  assert.strictEqual(controller.search.gameId, GAME_ID);
+  assert.strictEqual(calls.subscribe[0][0], GAME_ID, "escucha su partida de espera");
+
+  await controller.startSearch(); // ya está buscando: no hace nada
+  assert.strictEqual(calls.findMatch.length, 1);
+
+  await controller.searchTick(); // la siguiente comprobación periódica
+  assert.deepStrictEqual(calls.findMatch[1], ["TIC_TAC_TOE", GAME_ID]);
+  assert.strictEqual(controller.search.active, false);
+  assert.strictEqual(controller.session.gameId, GAME_ID);
+  assert.strictEqual(elements["online-game"].hidden, false);
+  assert.strictEqual(elements["online-searching"].hidden, true);
+  assert.ok(subscription.stopped >= 1, "deja de escuchar la partida de espera");
+  assert.deepStrictEqual(subscription.notified, [], "quien esperaba no avisa: ya le avisaron");
+});
+
+test("al emparejar con la partida de otro se le avisa; un aviso en el canal comprueba al momento", async () => {
+  const results = [
+    { gameId: "espera", matched: false, status: "WAITING" },
+    { gameId: GAME_ID, matched: true, status: "PLAYING" },
+  ];
+  const { mp, subscription } = makeMultiplayer({ findMatch: async () => results.shift() });
+  const { controller } = load({ mp, options: { searchIntervalMs: 60000 } });
+  await controller.startSearch();
+  subscription.onChange("game"); // alguien avisa por el canal de la partida de espera
+  await flush();
+  await flush();
+  assert.strictEqual(controller.session.gameId, GAME_ID);
+  assert.deepStrictEqual(subscription.notified, ["game"]);
+});
+
+test("un error al buscar se muestra y se sigue intentando", async () => {
+  let attempts = 0;
+  const { mp } = makeMultiplayer({
+    findMatch: async () => {
+      attempts++;
+      throw new Error("sin red");
+    },
+  });
+  const { controller, elements } = load({ mp, options: { searchIntervalMs: 5 } });
+  await controller.startSearch();
+  assert.strictEqual(elements["online-error"].textContent, "sin red");
+  await waitFor(() => attempts >= 2);
+  await controller.cancelSearch();
+});
+
+test("cancelar la búsqueda cancela la partida de espera y vuelve al lobby", async () => {
+  const { mp, calls } = makeMultiplayer({ getGame: async () => playingGame({ status: "WAITING", isPublic: true }) });
+  const { controller, elements } = load({ mp, options: { searchIntervalMs: 60000 } });
+  await controller.cancelSearch(); // sin búsqueda: no hace nada
+  assert.strictEqual(calls.resignGame, undefined);
+
+  await controller.startSearch();
+  elements["online-cancel-search"].fire("click");
+  await flush();
+  await flush();
+  assert.deepStrictEqual(calls.resignGame, [[GAME_ID]]);
+  assert.strictEqual(controller.search.active, false);
+  assert.strictEqual(elements["online-lobby"].hidden, false);
+  assert.strictEqual(elements["online-searching"].hidden, true);
+  await controller.searchTick(); // tras cancelar no vuelve a buscar
+  assert.strictEqual(calls.findMatch.length, 1);
+});
+
+test("si alguien se unió justo al cancelar, se entra en la partida en vez de abandonarla", async () => {
+  const { mp, calls } = makeMultiplayer();
+  const { controller } = load({ mp, options: { searchIntervalMs: 60000 } });
+  await controller.startSearch();
+  await controller.cancelSearch();
+  assert.strictEqual(calls.resignGame, undefined);
+  assert.strictEqual(controller.session.gameId, GAME_ID);
+});
+
+test("un fallo al cancelar la búsqueda no bloquea el lobby", async () => {
+  const { mp } = makeMultiplayer({ getGame: async () => Promise.reject(new Error("caído")) });
+  const { controller, elements } = load({ mp, options: { searchIntervalMs: 60000 } });
+  await controller.startSearch();
+  await controller.cancelSearch();
+  assert.strictEqual(elements["online-lobby"].hidden, false);
+  assert.ok(console.error.mock.calls.length > 0);
+});
+
+test("si la respuesta de búsqueda llega tras cancelar, se ignora", async () => {
+  let release;
+  const { mp } = makeMultiplayer({
+    findMatch: () => new Promise((resolve) => (release = resolve)),
+    getGame: async () => playingGame({ status: "WAITING" }),
+  });
+  const { controller } = load({ mp, options: { searchIntervalMs: 60000 } });
+  const searching = controller.startSearch();
+  await controller.cancelSearch();
+  release({ gameId: GAME_ID, matched: true });
+  await searching;
   assert.strictEqual(controller.session.gameId, null);
 });

@@ -21,10 +21,16 @@ const ONLINE_GAMES = {
   },
 };
 
+/** Cada cuánto se vuelve a llamar a matchmaking mientras se espera rival (mantiene viva la espera). */
+const SEARCH_INTERVAL_MS = 10000;
+
 const ELEMENT_IDS = {
   toggle: 'online-toggle',
   panel: 'online-panel',
   lobby: 'online-lobby',
+  search: 'online-search',
+  searching: 'online-searching',
+  cancelSearch: 'online-cancel-search',
   create: 'online-create',
   joinForm: 'online-join-form',
   joinInput: 'online-game-id',
@@ -45,13 +51,19 @@ function statusText(game, config) {
   const myPiece = config.pieces[game.myIndex];
   const label = (piece) => config.labels[piece];
 
-  if (game.status === 'WAITING') return 'Esperando rival… comparte el código de la partida.';
+  if (game.status === 'WAITING') {
+    return game.isPublic ? 'Buscando rival…' : 'Esperando rival… comparte el código de la partida.';
+  }
   if (game.status === 'PLAYING') {
     return game.isMyTurn ? `Tu turno (juegas con ${label(myPiece)})` : 'Turno del rival…';
   }
   if (board.winner) return board.winner === myPiece ? '¡Has ganado!' : 'Has perdido. ¡A por la revancha!';
   if (board.done) return 'Empate. ¡Una revancha!';
-  return 'Partida terminada por abandono.';
+  if (game.winnerId) {
+    const myId = game.players?.[game.myIndex === 0 ? 'player1' : 'player2']?.id;
+    return game.winnerId === myId ? '¡Has ganado! Tu rival abandonó la partida.' : 'Has abandonado la partida.';
+  }
+  return 'Partida cancelada.';
 }
 
 function playersText(game) {
@@ -88,7 +100,7 @@ function chatMessageElement(msg, myUserId) {
  * Conecta el panel online de la página. Devuelve el controlador (útil en tests)
  * o null si la página no tiene modo online.
  */
-function initOnline() {
+function initOnline({ searchIntervalMs = SEARCH_INTERVAL_MS } = {}) {
   const config = ONLINE_GAMES[document.body?.dataset?.game];
   const mp = window.multiplayer;
   const boardApi = window.sobremesaBoard;
@@ -99,6 +111,7 @@ function initOnline() {
 
   const resetButton = document.getElementById('reset');
   const session = { gameId: null, game: null, subscription: null, busy: false };
+  const search = { gameId: null, subscription: null, timer: null, active: false };
 
   function showError(message = '') {
     if (el.error) {
@@ -107,10 +120,12 @@ function initOnline() {
     }
   }
 
-  function setView(inGame) {
-    el.lobby.hidden = inGame;
-    el.game.hidden = !inGame;
-    if (resetButton) resetButton.disabled = inGame;
+  /** Muestra una de las vistas del panel: 'lobby', 'searching' o 'game'. */
+  function setView(view) {
+    el.lobby.hidden = view !== 'lobby';
+    if (el.searching) el.searching.hidden = view !== 'searching';
+    el.game.hidden = view !== 'game';
+    if (resetButton) resetButton.disabled = view !== 'lobby';
   }
 
   function render() {
@@ -121,12 +136,16 @@ function initOnline() {
       statusText: statusText(game, config),
     });
     el.players.textContent = playersText(game);
+    // Terminada: el código ya no sirve y solo queda volver al lobby.
+    const finished = game.status === 'FINISHED';
+    el.leave.textContent = finished ? 'Volver al lobby' : 'Salir de la partida';
+    if (el.copy) el.copy.hidden = finished;
   }
 
   async function refresh() {
     if (!session.gameId) return;
     try {
-      session.game = await mp.getGame(session.gameId);
+      session.game = await mp.getGame(session.gameId, { final: true });
       render();
     } catch (e) {
       showError(e.message);
@@ -165,7 +184,7 @@ function initOnline() {
     session.subscription = mp.subscribe(gameId, (kind) => void (kind === 'chat' ? loadChat() : refresh()));
     if (announce) session.subscription.notify('game');
     el.code.textContent = gameId;
-    setView(true);
+    setView('game');
     showError();
     await Promise.all([refresh(), loadChat()]);
   }
@@ -180,7 +199,7 @@ function initOnline() {
     }
   }
 
-  /** Se une a la partida o, si ya juegas en ella, la retoma. */
+  /** Se une a la partida o, si ya juegas en ella, la retoma. Las terminadas no se pueden abrir. */
   async function join(rawId) {
     const gameId = rawId.trim();
     showError();
@@ -189,14 +208,80 @@ function initOnline() {
       return;
     }
     try {
-      const alreadyPlaying = await mp.getGame(gameId).then(
-        () => true,
-        () => false,
-      );
+      let alreadyPlaying = true;
+      try {
+        await mp.getGame(gameId);
+      } catch (e) {
+        if (e.status !== 403) throw e; // 410: terminada; 404: no existe
+        alreadyPlaying = false;
+      }
       if (!alreadyPlaying) await mp.joinGame(gameId);
       await start(gameId, { announce: !alreadyPlaying });
     } catch (e) {
       showError(e.message);
+    }
+  }
+
+  // --- Matchmaking ---
+
+  function stopSearch() {
+    clearTimeout(search.timer);
+    search.subscription?.stop();
+    Object.assign(search, { gameId: null, subscription: null, timer: null, active: false });
+  }
+
+  /** Suscribe al canal de la partida de espera: cuando alguien se une, avisa y se comprueba al momento. */
+  function watchWaitingGame(gameId) {
+    if (search.gameId === gameId) return;
+    search.subscription?.stop();
+    search.gameId = gameId;
+    search.subscription = mp.subscribe(gameId, () => void searchTick());
+  }
+
+  async function searchTick() {
+    if (!search.active) return;
+    clearTimeout(search.timer);
+    try {
+      const result = await mp.findMatch(config.type, search.gameId);
+      if (!search.active) return;
+      if (result.matched) {
+        const waitedHere = result.gameId === search.gameId;
+        stopSearch();
+        // Quien se une avisa a quien esperaba; quien esperaba ya está avisado.
+        await start(result.gameId, { announce: !waitedHere });
+        return;
+      }
+      watchWaitingGame(result.gameId);
+    } catch (e) {
+      showError(e.message);
+    }
+    if (search.active) search.timer = setTimeout(() => void searchTick(), searchIntervalMs);
+  }
+
+  async function startSearch() {
+    if (search.active) return;
+    showError();
+    search.active = true;
+    setView('searching');
+    await searchTick();
+  }
+
+  /** Cancela la búsqueda. La partida de espera se cancela sin contar en las estadísticas. */
+  async function cancelSearch() {
+    const waitingId = search.gameId;
+    stopSearch();
+    setView('lobby');
+    if (!waitingId) return;
+    try {
+      // Si alguien se acaba de unir, cancelar contaría como abandono: se entra en la partida.
+      const game = await mp.getGame(waitingId);
+      if (game.status === 'PLAYING') {
+        await start(waitingId);
+        return;
+      }
+      await mp.resignGame(waitingId);
+    } catch (e) {
+      console.error('Error cancelando la búsqueda:', e);
     }
   }
 
@@ -215,7 +300,7 @@ function initOnline() {
     Object.assign(session, { gameId: null, game: null, subscription: null, busy: false });
     el.messages.replaceChildren();
     el.code.textContent = '';
-    setView(false);
+    setView('lobby');
     boardApi.reset();
   }
 
@@ -245,6 +330,8 @@ function initOnline() {
     el.panel.hidden = !el.panel.hidden;
     el.toggle.setAttribute('aria-expanded', String(!el.panel.hidden));
   });
+  el.search?.addEventListener('click', () => void startSearch());
+  el.cancelSearch?.addEventListener('click', () => void cancelSearch());
   el.create?.addEventListener('click', () => void create());
   el.joinForm?.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -257,7 +344,21 @@ function initOnline() {
     void sendChat();
   });
 
-  return { session, create, join, leave, play, refresh, loadChat, sendChat, copyCode };
+  return {
+    session,
+    search,
+    create,
+    join,
+    leave,
+    play,
+    refresh,
+    loadChat,
+    sendChat,
+    copyCode,
+    startSearch,
+    cancelSearch,
+    searchTick,
+  };
 }
 
 if (typeof document !== 'undefined') {
@@ -272,5 +373,5 @@ if (typeof document !== 'undefined') {
 
 /* global module */
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { initOnline, statusText, playersText, chatMessageElement, ONLINE_GAMES };
+  module.exports = { initOnline, statusText, playersText, chatMessageElement, ONLINE_GAMES, SEARCH_INTERVAL_MS };
 }

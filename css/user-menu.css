@@ -1,0 +1,100 @@
+/* Menú de usuario de la cabecera (js/user-menu.js). */
+.user-menu {
+  position: relative;
+  flex: none;
+}
+.user-menu-button {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 2px solid var(--color-card, #fff);
+  border-radius: 50%;
+  background: var(--color-leaf, #3d8b5a);
+  color: var(--color-fringe, #fff);
+  box-shadow: 0 0 0 1px var(--color-rule, #ddd);
+  font: 700 15px/1 var(--font-body, sans-serif);
+  cursor: pointer;
+}
+.user-menu-button:hover,
+.user-menu-button[aria-expanded="true"] {
+  box-shadow: 0 0 0 2px var(--color-accent-3, #e0533d);
+}
+.user-menu-button:focus-visible {
+  outline: 2px solid var(--color-focus, #2f6fd6);
+  outline-offset: 2px;
+}
+.user-menu-button img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.user-menu-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: var(--z-dropdown, 100);
+  min-width: 180px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-rule, #ddd);
+  border-radius: 14px;
+  background: var(--color-card, #fff);
+  box-shadow: var(--shadow-card, 0 12px 28px rgb(0 0 0 / 0.15));
+}
+.user-menu-list[hidden] {
+  display: none;
+}
+.user-menu-name {
+  margin: 0;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--color-rule, #ddd);
+  color: var(--color-muted, #666);
+  font-size: 11px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.user-menu-list a,
+.user-menu-list button {
+  margin-top: 2px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--color-ink, #222);
+  font: 600 12px var(--font-body, sans-serif);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.user-menu-list a:hover,
+.user-menu-list button:hover,
+.user-menu-list a:focus-visible,
+.user-menu-list button:focus-visible {
+  background: var(--color-paper-2, #f2efe6);
+  outline: none;
+}
+.user-menu-list button {
+  color: var(--color-accent-3, #e0533d);
+}
+body[data-theme="dark"] .user-menu-list {
+  border-color: oklch(34% 0.014 255);
+  background: oklch(26% 0.014 255);
+}
+body[data-theme="dark"] .user-menu-list a,
+body[data-theme="dark"] .user-menu-name {
+  color: var(--color-paper, #f6f3ea);
+}
+body[data-theme="dark"] .user-menu-list a:hover,
+body[data-theme="dark"] .user-menu-list button:hover {
+  background: oklch(32% 0.014 255);
+}
+
+/* Deja sitio al menú de usuario entre los enlaces de la cabecera. */
+.game-header,
+.topbar {
+  gap: var(--space-md, 16px);
+}

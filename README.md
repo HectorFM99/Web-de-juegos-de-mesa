@@ -13,7 +13,9 @@
 
 ## 🌐 Multijugador online
 
-Tres en Raya y Conecta 4 tienen un panel **Jugar online**: una persona crea la partida y comparte el código, y la otra se une con él. Incluye chat.
+Tres en Raya y Conecta 4 tienen un panel **Jugar online**: **Buscar rival** te empareja con alguien que esté buscando partida, o puedes crear una partida y compartir su código. Incluye chat.
+
+Desde el icono de usuario de la cabecera se abre **Mi perfil**, con tu foto y tus victorias, derrotas y empates en cada juego online.
 
 - El **backend** valida cada jugada (turno, casilla, victoria y empate); el navegador solo envía la casilla o la columna.
 - **Supabase Realtime** (Broadcast) avisa al rival al instante. Si no está disponible, el cliente consulta al backend cada 3 s.
@@ -32,7 +34,10 @@ Setup y pruebas: [MULTIPLAYER_SETUP.md](MULTIPLAYER_SETUP.md).
 │   ├── script.js              # Búsqueda y filtrado de juegos
 │   ├── game.js                # Lógica de las partidas locales y render del tablero online
 │   ├── multiplayer.js         # Cliente de la API de partidas + Supabase Realtime
-│   ├── game-online.js         # Panel online: lobby, turnos y chat
+│   ├── game-online.js         # Panel online: matchmaking, código, turnos y chat
+│   ├── api.js                 # Cliente HTTP compartido con la API
+│   ├── user-menu.js           # Icono de usuario y su menú
+│   ├── profile.js             # Perfil: foto y estadísticas
 │   ├── auth.js / auth-guard.js# Login, registro y protección de páginas
 │   └── admin.js, theme.js     # Panel de administración y modo oscuro
 ├── tests/                     # Tests del frontend (node:test + c8)

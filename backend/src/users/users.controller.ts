@@ -1,8 +1,13 @@
 import { Body, Controller, Delete, Get, Put, Req, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { UsersService } from './users.service';
 import { UpdateAvatarDto } from './dto/update-avatar.dto';
 
+/** El menú de usuario consulta /users/me en cada página: el límite global (10/min) se queda corto. */
+export const USERS_RATE_LIMIT = { default: { limit: 60, ttl: 60000 } };
+
+@Throttle(USERS_RATE_LIMIT)
 @UseGuards(JwtAuthGuard)
 @Controller('users')
 export class UsersController {

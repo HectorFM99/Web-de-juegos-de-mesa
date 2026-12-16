@@ -16,10 +16,6 @@ const BROADCAST_EVENT = 'update';
 
 let supabaseClient = null;
 
-function apiBase() {
-  return window.SOBREMESA_API_URL || 'http://localhost:3000';
-}
-
 /** Cliente de Supabase (creado una vez) o null si la librería no se cargó. */
 function getSupabase() {
   if (!supabaseClient && window.supabase?.createClient) {
@@ -31,46 +27,32 @@ function getSupabase() {
   return supabaseClient;
 }
 
-/** Convierte el `message` de un error de NestJS (texto o lista) en texto. */
-function errorMessage(data, fallback) {
-  const message = data?.message;
-  if (Array.isArray(message)) return message.join('. ');
-  return message || fallback;
+/** Llamada autenticada a la API (js/api.js). */
+function apiRequest(path, options) {
+  return window.sobremesaApi.request(path, options);
 }
 
-/** Llamada autenticada a la API. Lanza Error con el mensaje del servidor si falla. */
-async function apiRequest(path, { method = 'GET', body } = {}) {
-  const token = localStorage.getItem('sobremesa_token');
-  if (!token) {
-    throw new Error('Debes iniciar sesión para jugar online');
-  }
-
-  const headers = { Authorization: `Bearer ${token}` };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-
-  const response = await fetch(`${apiBase()}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    throw new Error(errorMessage(data, `Error ${response.status} del servidor`));
-  }
-  return data;
-}
+const id = (gameId) => encodeURIComponent(gameId);
 
 const createGame = (gameType) => apiRequest('/games', { method: 'POST', body: { gameType } });
-const joinGame = (gameId) => apiRequest(`/games/${encodeURIComponent(gameId)}/join`, { method: 'POST' });
-const getGame = (gameId) => apiRequest(`/games/${encodeURIComponent(gameId)}`);
+const joinGame = (gameId) => apiRequest(`/games/${id(gameId)}/join`, { method: 'POST' });
+/** Con `final` se puede ver una partida terminada (solo quien estaba dentro al terminar). */
+const getGame = (gameId, { final = false } = {}) =>
+  apiRequest(`/games/${id(gameId)}${final ? '?final=1' : ''}`);
 const getActiveGames = () => apiRequest('/games');
+const getStats = () => apiRequest('/games/stats');
+/** Busca rival. Mientras se espera, se vuelve a llamar con la partida de espera para mantenerla viva. */
+const findMatch = (gameType, waitingGameId) =>
+  apiRequest('/games/matchmaking', {
+    method: 'POST',
+    body: waitingGameId ? { gameType, waitingGameId } : { gameType },
+  });
 const submitMove = (gameId, position) =>
   apiRequest('/games/move', { method: 'POST', body: { gameId, position } });
-const resignGame = (gameId) => apiRequest(`/games/${encodeURIComponent(gameId)}/resign`, { method: 'PATCH' });
+const resignGame = (gameId) => apiRequest(`/games/${id(gameId)}/resign`, { method: 'PATCH' });
 const sendMessage = (gameId, message) =>
-  apiRequest(`/games/${encodeURIComponent(gameId)}/messages`, { method: 'POST', body: { message } });
-const getMessages = (gameId) => apiRequest(`/games/${encodeURIComponent(gameId)}/messages`);
+  apiRequest(`/games/${id(gameId)}/messages`, { method: 'POST', body: { message } });
+const getMessages = (gameId) => apiRequest(`/games/${id(gameId)}/messages`);
 
 /**
  * Consulta periódica al backend: llama a onChange('game' | 'chat') cuando
@@ -84,7 +66,7 @@ function startPolling(gameId, onChange, intervalMs = POLL_INTERVAL_MS) {
 
   const poll = async () => {
     try {
-      const [game, messages] = await Promise.all([getGame(gameId), getMessages(gameId)]);
+      const [game, messages] = await Promise.all([getGame(gameId, { final: true }), getMessages(gameId)]);
       if (stopped) return;
       if (lastUpdate !== null && game.updatedAt !== lastUpdate) onChange('game');
       lastUpdate = game.updatedAt;
@@ -162,6 +144,8 @@ const multiplayer = {
   joinGame,
   getGame,
   getActiveGames,
+  getStats,
+  findMatch,
   submitMove,
   resignGame,
   sendMessage,

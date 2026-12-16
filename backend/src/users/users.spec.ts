@@ -7,7 +7,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { UsersService } from './users.service';
-import { UsersController } from './users.controller';
+import { USERS_RATE_LIMIT, UsersController } from './users.controller';
 import { UsersModule } from './users.module';
 import { MAX_AVATAR_LENGTH, UpdateAvatarDto } from './dto/update-avatar.dto';
 
@@ -73,6 +73,7 @@ test('UsersController usa el usuario autenticado', async () => {
 
 test('UsersController está protegido y registrado en su módulo', () => {
   assert.deepStrictEqual(Reflect.getMetadata(GUARDS_METADATA, UsersController), [JwtAuthGuard]);
+  assert.strictEqual(Reflect.getMetadata('THROTTLER:LIMITdefault', UsersController), USERS_RATE_LIMIT.default.limit);
   assert.deepStrictEqual(Reflect.getMetadata('controllers', UsersModule), [UsersController]);
   assert.deepStrictEqual(Reflect.getMetadata('providers', UsersModule), [UsersService]);
 });

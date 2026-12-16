@@ -76,6 +76,9 @@ function load({ token = "tok", apiUrl = "https://api.test", supabase, routes = {
     const value = typeof route === "function" ? route() : route;
     return value ?? response({});
   };
+  // multiplayer.js usa el cliente compartido de js/api.js (window.sobremesaApi).
+  delete require.cache[require.resolve("../js/api.js")];
+  require("../js/api.js");
   delete require.cache[require.resolve(MODULE_PATH)];
   const mp = require(MODULE_PATH);
   return { mp, fetchCalls };
@@ -98,7 +101,7 @@ test("se expone en window.multiplayer", () => {
 
 test("apiRequest exige sesión iniciada", async () => {
   const { mp, fetchCalls } = load({ token: null });
-  await assert.rejects(mp.getGame(GAME_ID), /Debes iniciar sesión/);
+  await assert.rejects(mp.getGame(GAME_ID), { message: "Debes iniciar sesión", status: 401 });
   assert.strictEqual(fetchCalls.length, 0);
 });
 
@@ -135,9 +138,9 @@ test("apiRequest convierte los errores del servidor en Error legible", async () 
       "GET /games": response(null, { ok: false, status: 502, invalidJson: true }),
     },
   });
-  await assert.rejects(mp.createGame("X"), { message: "gameType inválido. otro" });
+  await assert.rejects(mp.createGame("X"), { message: "gameType inválido. otro", status: 400 });
   await assert.rejects(mp.submitMove(GAME_ID, 1), { message: "No es tu turno" });
-  await assert.rejects(mp.getActiveGames(), { message: "Error 502 del servidor" });
+  await assert.rejects(mp.getActiveGames(), { message: "Error 502 del servidor", status: 502 });
 });
 
 test("cada operación llama a su endpoint", async () => {
@@ -147,6 +150,10 @@ test("cada operación llama a su endpoint", async () => {
   await mp.resignGame(GAME_ID);
   await mp.sendMessage(GAME_ID, "hola");
   await mp.getMessages(GAME_ID);
+  await mp.getGame(GAME_ID, { final: true });
+  await mp.getStats();
+  await mp.findMatch("CONNECT_FOUR");
+  await mp.findMatch("CONNECT_FOUR", GAME_ID);
   assert.deepStrictEqual(
     fetchCalls.map((c) => [c.method, c.url.replace("https://api.test", ""), c.body]),
     [
@@ -155,6 +162,10 @@ test("cada operación llama a su endpoint", async () => {
       ["PATCH", `/games/${GAME_ID}/resign`, undefined],
       ["POST", `/games/${GAME_ID}/messages`, JSON.stringify({ message: "hola" })],
       ["GET", `/games/${GAME_ID}/messages`, undefined],
+      ["GET", `/games/${GAME_ID}?final=1`, undefined],
+      ["GET", "/games/stats", undefined],
+      ["POST", "/games/matchmaking", JSON.stringify({ gameType: "CONNECT_FOUR" })],
+      ["POST", "/games/matchmaking", JSON.stringify({ gameType: "CONNECT_FOUR", waitingGameId: GAME_ID })],
     ],
   );
 });
@@ -164,7 +175,7 @@ test("startPolling avisa solo cuando cambian la partida o el chat", async () => 
   let messages = [];
   const { mp } = load({
     routes: {
-      [`GET /games/${GAME_ID}`]: () => response({ updatedAt }),
+      [`GET /games/${GAME_ID}?final=1`]: () => response({ updatedAt }),
       [`GET /games/${GAME_ID}/messages`]: () => response(messages),
     },
   });
@@ -191,7 +202,7 @@ test("startPolling sigue intentándolo si el servidor falla", async () => {
   let fail = true;
   const { mp, fetchCalls } = load({
     routes: {
-      [`GET /games/${GAME_ID}`]: () => (fail ? response({ message: "caído" }, { ok: false, status: 500 }) : response({ updatedAt: "a" })),
+      [`GET /games/${GAME_ID}?final=1`]: () => (fail ? response({ message: "caído" }, { ok: false, status: 500 }) : response({ updatedAt: "a" })),
       [`GET /games/${GAME_ID}/messages`]: () => response([]),
     },
   });
@@ -209,7 +220,7 @@ test("startPolling no avisa si se paró mientras esperaba la respuesta", async (
   let release;
   const { mp } = load({
     routes: {
-      [`GET /games/${GAME_ID}`]: () => new Promise((resolve) => (release = () => resolve(response({ updatedAt: "x" })))),
+      [`GET /games/${GAME_ID}?final=1`]: () => new Promise((resolve) => (release = () => resolve(response({ updatedAt: "x" })))),
       [`GET /games/${GAME_ID}/messages`]: () => response([]),
     },
   });
