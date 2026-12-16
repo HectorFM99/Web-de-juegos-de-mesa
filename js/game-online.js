@@ -1,350 +1,276 @@
 /**
- * Integración de multijugador en los juegos.
- * Se carga en html/tres-en-raya.html y html/conecta-4.html cuando en modo online.
- * 
- * Maneja:
- * - Crear/unirse a partidas
- * - Sincronizar estado del tablero con Supabase Realtime
- * - Chat integrado
- * - Turnos validados en el servidor
+ * Modo online de Tres en raya y Conecta 4.
+ *
+ * Usa window.multiplayer (js/multiplayer.js) para hablar con el backend y
+ * window.sobremesaBoard (js/game.js) para pintar el tablero que devuelve el
+ * servidor. El servidor valida cada jugada; aquí solo se muestra el estado.
  */
 
-let onlineGame = {
-  gameId: null,
-  gameType: null,
-  userId: null,
-  isPlayer1: false,
-  unsubscribe: null,
-  unsubscribeChat: null,
-  chatContainer: null,
-  messagesDiv: null,
-  inputDiv: null,
+const ONLINE_GAMES = {
+  'tic-tac-toe': {
+    type: 'TIC_TAC_TOE',
+    render: 'renderTicTacToe',
+    pieces: ['X', 'O'],
+    labels: { X: 'X', O: 'O' },
+  },
+  'connect-four': {
+    type: 'CONNECT_FOUR',
+    render: 'renderConnectFour',
+    pieces: ['red', 'yellow'],
+    labels: { red: 'rojas', yellow: 'amarillas' },
+  },
 };
 
-/**
- * Inicializar Supabase Realtime en la página de juego.
- */
-function initOnlineMode() {
-  if (!window.multiplayer) {
-    console.error('multiplayer.js no está cargado');
-    return false;
+const ELEMENT_IDS = {
+  toggle: 'online-toggle',
+  panel: 'online-panel',
+  lobby: 'online-lobby',
+  create: 'online-create',
+  joinForm: 'online-join-form',
+  joinInput: 'online-game-id',
+  error: 'online-error',
+  game: 'online-game',
+  code: 'online-game-code',
+  copy: 'online-copy',
+  leave: 'online-leave',
+  players: 'online-players',
+  messages: 'online-messages',
+  chatForm: 'online-chat-form',
+  chatInput: 'online-message-input',
+};
+
+/** Texto de estado para la partida tal como la devuelve GET /games/:id. */
+function statusText(game, config) {
+  const board = game.boardState || {};
+  const myPiece = config.pieces[game.myIndex];
+  const label = (piece) => config.labels[piece];
+
+  if (game.status === 'WAITING') return 'Esperando rival… comparte el código de la partida.';
+  if (game.status === 'PLAYING') {
+    return game.isMyTurn ? `Tu turno (juegas con ${label(myPiece)})` : 'Turno del rival…';
   }
-
-  const success = window.multiplayer.initSupabase();
-  if (!success) {
-    console.warn('Supabase no disponible, usando polling');
-  }
-
-  const user = JSON.parse(localStorage.getItem('sobremesa_user') || '{}');
-  onlineGame.userId = user.id;
-
-  return true;
+  if (board.winner) return board.winner === myPiece ? '¡Has ganado!' : 'Has perdido. ¡A por la revancha!';
+  if (board.done) return 'Empate. ¡Una revancha!';
+  return 'Partida terminada por abandono.';
 }
 
-/**
- * Crear una nueva partida online.
- */
-async function createOnlineGame(gameType) {
+function playersText(game) {
+  const p1 = game.players?.player1?.username || '—';
+  const p2 = game.players?.player2?.username || 'esperando…';
+  return `${p1} contra ${p2}`;
+}
+
+function currentUserId() {
   try {
-    // Inicializar Supabase si no está listo
-    if (!window.multiplayer?.currentGameId) {
-      initOnlineMode();
-    }
-
-    const getState = window.getState || (() => null);
-    const initialState = getState?.();
-
-    if (!initialState) {
-      console.error('No se pudo obtener el estado inicial del juego');
-      return null;
-    }
-
-    const result = await window.multiplayer.createGame(
-      gameType.toUpperCase().replaceAll('-', '_'),
-      JSON.stringify(initialState)
-    );
-
-    if (result) {
-      onlineGame.gameId = result.gameId;
-      onlineGame.gameType = gameType;
-      onlineGame.isPlayer1 = true;
-      
-      // Actualizar UI
-      showOnlineGameUI();
-      
-      subscribeToGameUpdates();
-      subscribeToChat();
-      return result;
-    }
-  } catch (e) {
-    console.error('Error creando partida online:', e);
-    alert(e.message);
+    return JSON.parse(localStorage.getItem('sobremesa_user') || '{}').id ?? null;
+  } catch {
+    return null;
   }
+}
 
-  return null;
+/** Elemento <li> de un mensaje de chat. Todo el texto va por textContent (sin HTML). */
+function chatMessageElement(msg, myUserId) {
+  const item = document.createElement('li');
+  item.className = msg.user?.id === myUserId ? 'chat-message is-mine' : 'chat-message';
+
+  const author = document.createElement('strong');
+  author.textContent = msg.user?.username || 'Jugador';
+  const time = document.createElement('time');
+  time.textContent = new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const text = document.createElement('p');
+  text.textContent = msg.message;
+
+  item.append(author, time, text);
+  return item;
 }
 
 /**
- * Unirse a una partida existente.
+ * Conecta el panel online de la página. Devuelve el controlador (útil en tests)
+ * o null si la página no tiene modo online.
  */
-async function joinOnlineGame(gameId) {
-  try {
-    // Inicializar Supabase si no está listo
-    if (!window.multiplayer?.currentGameId) {
-      initOnlineMode();
-    }
-
-    const result = await window.multiplayer.joinGame(gameId);
-
-    if (result) {
-      onlineGame.gameId = gameId;
-      onlineGame.gameType = result.gameType;
-      onlineGame.isPlayer1 = false;
-      
-      // Cargar el estado inicial de la partida
-      const gameState = await window.multiplayer.getGame(gameId);
-      if (gameState?.boardState) {
-        renderGameFromState(gameState.boardState);
-      }
-
-      // Actualizar UI
-      showOnlineGameUI();
-
-      subscribeToGameUpdates();
-      subscribeToChat();
-      return result;
-    }
-  } catch (e) {
-    console.error('Error uniéndose a partida:', e);
-    alert(e.message);
-  }
-
-  return null;
-}
-
-/**
- * Suscribirse a cambios del tablero en tiempo real.
- */
-function subscribeToGameUpdates() {
-  if (!onlineGame.gameId) return;
-
-  onlineGame.unsubscribe = window.multiplayer.subscribeToGameUpdates(
-    onlineGame.gameId,
-    (updatedGame) => {
-      if (updatedGame.boardState) {
-        renderGameFromState(updatedGame.boardState);
-      }
-    }
+function initOnline() {
+  const config = ONLINE_GAMES[document.body?.dataset?.game];
+  const mp = window.multiplayer;
+  const boardApi = window.sobremesaBoard;
+  const el = Object.fromEntries(
+    Object.entries(ELEMENT_IDS).map(([key, id]) => [key, document.getElementById(id)]),
   );
-}
+  if (!config || !mp || !boardApi || !el.panel) return null;
 
-/**
- * Suscribirse a nuevos mensajes de chat.
- */
-function subscribeToChat() {
-  if (!onlineGame.gameId) return;
+  const resetButton = document.getElementById('reset');
+  const session = { gameId: null, game: null, subscription: null, busy: false };
 
-  // Cargar mensajes históricos
-  void loadChatHistory();
-
-  // Suscribirse a nuevos mensajes
-  onlineGame.unsubscribeChat = window.multiplayer.subscribeToMessages(
-    onlineGame.gameId,
-    (newMessage) => {
-      if (newMessage && onlineGame.messagesDiv) {
-        const msgEl = createChatMessageElement(newMessage);
-        onlineGame.messagesDiv.appendChild(msgEl);
-        onlineGame.messagesDiv.scrollTop = onlineGame.messagesDiv.scrollHeight;
-      }
+  function showError(message = '') {
+    if (el.error) {
+      el.error.textContent = message;
+      el.error.hidden = !message;
     }
-  );
-}
+  }
 
-/**
- * Cargar mensajes históricos.
- */
-async function loadChatHistory() {
-  if (!onlineGame.gameId || !onlineGame.messagesDiv) return;
+  function setView(inGame) {
+    el.lobby.hidden = inGame;
+    el.game.hidden = !inGame;
+    if (resetButton) resetButton.disabled = inGame;
+  }
 
-  try {
-    const messages = await window.multiplayer.getMessages(onlineGame.gameId);
-    onlineGame.messagesDiv.replaceChildren();
-    messages.forEach((msg) => {
-      const msgEl = createChatMessageElement(msg);
-      onlineGame.messagesDiv.appendChild(msgEl);
+  function render() {
+    const game = session.game;
+    boardApi[config.render](game.boardState, {
+      canPlay: game.isMyTurn && !session.busy,
+      onMove: (position) => void play(position),
+      statusText: statusText(game, config),
     });
-    onlineGame.messagesDiv.scrollTop = onlineGame.messagesDiv.scrollHeight;
-  } catch (e) {
-    console.error('Error cargando mensajes:', e);
+    el.players.textContent = playersText(game);
   }
-}
 
-/**
- * Crear elemento DOM para un mensaje de chat.
- */
-function createChatMessageElement(msg) {
-  const div = document.createElement('div');
-  div.className = 'chat-message';
-  div.style.marginBottom = '8px';
-  div.style.paddingBottom = '8px';
-  div.style.borderBottom = '1px solid #ddd';
-
-  const user = msg.user?.username || 'Usuario';
-  const time = new Date(msg.createdAt).toLocaleTimeString();
-
-  div.innerHTML = `
-    <strong>${user}</strong> <small style="color: #666;">${time}</small><br>
-    <span style="color: #333;">${escapeHtml(msg.message)}</span>
-  `;
-
-  return div;
-}
-
-/**
- * Escapar HTML para prevenir XSS.
- */
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
-}
-
-/**
- * Enviar un mensaje de chat.
- */
-async function sendChatMessage(text) {
-  if (!onlineGame.gameId || !text.trim()) return;
-
-  try {
-    await window.multiplayer.sendMessage(onlineGame.gameId, text);
-  } catch (e) {
-    console.error('Error enviando mensaje:', e);
+  async function refresh() {
+    if (!session.gameId) return;
+    try {
+      session.game = await mp.getGame(session.gameId);
+      render();
+    } catch (e) {
+      showError(e.message);
+    }
   }
-}
 
-/**
- * Mostrar UI de partida online (ocultar lobby, mostrar chat).
- */
-function showOnlineGameUI() {
-  const panel = document.getElementById('online-panel');
-  const lobby = document.getElementById('online-lobby');
-  const game = document.getElementById('online-game');
-  const gameCode = document.getElementById('online-game-code');
-  const msgDiv = document.getElementById('online-messages');
-
-  if (panel) {
-    panel.hidden = false;
-    panel.style.display = 'block';
+  async function loadChat() {
+    if (!session.gameId) return;
+    try {
+      const messages = await mp.getMessages(session.gameId);
+      const myUserId = currentUserId();
+      el.messages.replaceChildren(...messages.map((msg) => chatMessageElement(msg, myUserId)));
+      el.messages.scrollTop = el.messages.scrollHeight;
+    } catch (e) {
+      showError(e.message);
+    }
   }
-  if (lobby) {
-    lobby.hidden = true;
-    lobby.style.display = 'none';
+
+  async function play(position) {
+    if (session.busy || !session.game?.isMyTurn) return;
+    session.busy = true;
+    showError();
+    try {
+      await mp.submitMove(session.gameId, position);
+      session.subscription?.notify('game');
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      session.busy = false;
+    }
+    await refresh();
   }
-  if (game) {
-    game.hidden = false;
-    game.style.display = 'flex';
+
+  async function start(gameId, { announce = false } = {}) {
+    session.gameId = gameId;
+    session.subscription = mp.subscribe(gameId, (kind) => void (kind === 'chat' ? loadChat() : refresh()));
+    if (announce) session.subscription.notify('game');
+    el.code.textContent = gameId;
+    setView(true);
+    showError();
+    await Promise.all([refresh(), loadChat()]);
   }
-  if (gameCode) {
-    gameCode.textContent = onlineGame.gameId || '-';
+
+  async function create() {
+    showError();
+    try {
+      const result = await mp.createGame(config.type);
+      await start(result.gameId);
+    } catch (e) {
+      showError(e.message);
+    }
   }
-  if (msgDiv) {
-    onlineGame.messagesDiv = msgDiv;
-  }
-}
 
-/**
- * Renderizar el juego desde un estado remoto.
- */
-function renderGameFromState(boardState) {
-  const gameType = onlineGame.gameType;
-  if (!gameType) return;
-
-  // Mapear tipo de juego a función render
-  const renderFuncs = {
-    'tic-tac-toe': window.renderTicTacToe,
-    'connect-four': window.renderConnectFour,
-  };
-
-  const renderFunc = renderFuncs[gameType];
-  if (typeof renderFunc === 'function') {
-    renderFunc(boardState);
-  }
-}
-
-/**
- * Enviar una jugada al servidor.
- */
-async function submitOnlineMove() {
-  if (!onlineGame.gameId) return;
-
-  try {
-    const getState = window.getState || (() => null);
-    const currentState = getState?.();
-
-    if (!currentState) {
-      console.error('No se pudo obtener el estado actual del juego');
+  /** Se une a la partida o, si ya juegas en ella, la retoma. */
+  async function join(rawId) {
+    const gameId = rawId.trim();
+    showError();
+    if (!gameId) {
+      showError('Escribe el código de la partida.');
       return;
     }
-
-    await window.multiplayer.submitMove(
-      onlineGame.gameId,
-      onlineGame.userId,
-      { boardState: currentState }
-    );
-  } catch (e) {
-    console.error('Error enviando jugada:', e);
-    alert(e.message);
+    try {
+      const alreadyPlaying = await mp.getGame(gameId).then(
+        () => true,
+        () => false,
+      );
+      if (!alreadyPlaying) await mp.joinGame(gameId);
+      await start(gameId, { announce: !alreadyPlaying });
+    } catch (e) {
+      showError(e.message);
+    }
   }
+
+  async function leave() {
+    const { gameId, game, subscription } = session;
+    if (!gameId) return;
+    if (game && game.status !== 'FINISHED') {
+      try {
+        await mp.resignGame(gameId);
+        subscription?.notify('game');
+      } catch (e) {
+        console.error('Error abandonando la partida:', e);
+      }
+    }
+    subscription?.stop();
+    Object.assign(session, { gameId: null, game: null, subscription: null, busy: false });
+    el.messages.replaceChildren();
+    el.code.textContent = '';
+    setView(false);
+    boardApi.reset();
+  }
+
+  async function sendChat() {
+    const text = el.chatInput.value.trim();
+    if (!text || !session.gameId) return;
+    try {
+      await mp.sendMessage(session.gameId, text);
+      el.chatInput.value = '';
+      session.subscription?.notify('chat');
+      await loadChat();
+    } catch (e) {
+      showError(e.message);
+    }
+  }
+
+  async function copyCode() {
+    try {
+      await navigator.clipboard.writeText(session.gameId);
+      el.copy.textContent = '¡Copiado!';
+    } catch {
+      el.copy.textContent = 'Cópialo a mano';
+    }
+  }
+
+  el.toggle?.addEventListener('click', () => {
+    el.panel.hidden = !el.panel.hidden;
+    el.toggle.setAttribute('aria-expanded', String(!el.panel.hidden));
+  });
+  el.create?.addEventListener('click', () => void create());
+  el.joinForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void join(el.joinInput.value);
+  });
+  el.leave?.addEventListener('click', () => void leave());
+  el.copy?.addEventListener('click', () => void copyCode());
+  el.chatForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void sendChat();
+  });
+
+  return { session, create, join, leave, play, refresh, loadChat, sendChat, copyCode };
 }
 
-/**
- * Abandonar la partida.
- */
-function leaveOnlineGame() {
-  if (!onlineGame.gameId) return;
-
-  // Limpiar suscripciones
-  if (typeof onlineGame.unsubscribe === 'function') {
-    onlineGame.unsubscribe();
-  }
-  if (typeof onlineGame.unsubscribeChat === 'function') {
-    onlineGame.unsubscribeChat();
-  }
-
-  onlineGame = {
-    gameId: null,
-    gameType: null,
-    userId: null,
-    isPlayer1: false,
-    unsubscribe: null,
-    unsubscribeChat: null,
-    chatContainer: null,
-    messagesDiv: null,
-    inputDiv: null,
-  };
-}
-
-// Exportar funciones globales
-window.initOnlineMode = initOnlineMode;
-window.createOnlineGame = createOnlineGame;
-window.joinOnlineGame = joinOnlineGame;
-window.submitOnlineMove = submitOnlineMove;
-window.sendChatMessage = sendChatMessage;
-window.leaveOnlineGame = leaveOnlineGame;
-window.loadChatHistory = loadChatHistory;
-window.showOnlineGameUI = showOnlineGameUI;
-window.renderGameFromState = renderGameFromState;
-
-// Auto-inicializar cuando se carga
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
-      // Buscar si hay un panel online en la página
-      if (document.getElementById('online-panel')) {
-        initOnlineMode();
-      }
+      window.onlineGame = initOnline();
     });
-  } else if (document.getElementById('online-panel')) {
-    initOnlineMode();
+  } else {
+    window.onlineGame = initOnline();
   }
+}
+
+/* global module */
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { initOnline, statusText, playersText, chatMessageElement, ONLINE_GAMES };
 }

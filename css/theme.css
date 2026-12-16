@@ -143,3 +143,8 @@ body[data-theme="dark"] .footer-brand {
     font-size: 9px;
   }
 }
+
+body[data-theme="dark"] .online-panel {
+  border-color: #494a3e;
+  background: #2b2e27;
+}

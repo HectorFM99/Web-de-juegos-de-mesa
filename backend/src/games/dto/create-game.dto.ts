@@ -1,11 +1,8 @@
-import { IsEnum, IsNotEmpty, IsString } from 'class-validator';
-import { GameType } from '@prisma/client';
+import { IsIn } from 'class-validator';
+import { ONLINE_GAME_TYPES, OnlineGameType } from '../game-rules';
 
 export class CreateGameDto {
-  @IsEnum(GameType)
-  gameType: GameType;
-
-  @IsString()
-  @IsNotEmpty()
-  boardState: string; // JSON string
+  /** Solo los juegos con modo online. El tablero inicial lo genera el servidor. */
+  @IsIn(ONLINE_GAME_TYPES)
+  gameType: OnlineGameType;
 }
