@@ -10,6 +10,15 @@
 
 const AVATAR_CACHE_KEY = 'sobremesa_avatar';
 
+// Solo se aceptan fotos con el mismo formato que exige el backend: así nunca
+// acaba en img.src (ni en localStorage) algo que no sea una imagen en base64.
+const AVATAR_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/** Devuelve la foto si es un data URL de imagen válido; si no, null. */
+function safeAvatar(value) {
+  return typeof value === 'string' && AVATAR_PATTERN.test(value) ? value : null;
+}
+
 function readUser() {
   try {
     return JSON.parse(localStorage.getItem('sobremesa_user') || 'null');
@@ -26,9 +35,10 @@ function pagePath(page) {
 
 /** Pinta la foto o, si no hay, la inicial del usuario dentro de `target`. */
 function renderAvatar(target, user, avatar) {
-  if (avatar) {
+  const src = safeAvatar(avatar);
+  if (src) {
     const img = document.createElement('img');
-    img.src = avatar;
+    img.src = src;
     img.alt = '';
     target.replaceChildren(img);
   } else {
@@ -102,9 +112,10 @@ function initUserMenu() {
   });
 
   function updateAvatar(avatar) {
-    if (avatar) localStorage.setItem(AVATAR_CACHE_KEY, avatar);
+    const src = safeAvatar(avatar);
+    if (src) localStorage.setItem(AVATAR_CACHE_KEY, src);
     else localStorage.removeItem(AVATAR_CACHE_KEY);
-    renderAvatar(button, user, avatar);
+    renderAvatar(button, user, src);
   }
 
   window.addEventListener('sobremesa:avatar', (event) => updateAvatar(event.detail?.avatar ?? null));
@@ -131,5 +142,5 @@ if (typeof document !== 'undefined') {
 
 /* global module */
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { initUserMenu, renderAvatar, pagePath, AVATAR_CACHE_KEY };
+  module.exports = { initUserMenu, renderAvatar, safeAvatar, pagePath, AVATAR_CACHE_KEY };
 }

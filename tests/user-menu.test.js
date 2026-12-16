@@ -60,6 +60,19 @@ test("pinta la foto guardada en caché", () => {
   assert.strictEqual(menu.button.children[0].src, "data:image/webp;base64,AA");
 });
 
+test("descarta fotos que no son un data URL de imagen", () => {
+  const { mod } = load();
+  assert.strictEqual(mod.safeAvatar("data:image/png;base64,iVBOR="), "data:image/png;base64,iVBOR=");
+  for (const bad of ["javascript:alert(1)", "data:image/svg+xml;base64,PHN2Zz4=", "data:text/html;base64,AA", "https://x.es/a.png", "data:image/png;base64,AA\"><x", 42, null]) {
+    assert.strictEqual(mod.safeAvatar(bad), null, String(bad));
+  }
+  const { menu, store } = load({ storage: { sobremesa_avatar: "javascript:alert(1)" } });
+  assert.strictEqual(menu.button.textContent, "A");
+  global.window.dispatchEvent(new CustomEvent("sobremesa:avatar", { detail: { avatar: "data:text/html;base64,AA" } }));
+  assert.strictEqual(store.sobremesa_avatar, undefined);
+  assert.strictEqual(menu.button.textContent, "A");
+});
+
 test("se abre y se cierra con el botón, con Esc y al pulsar fuera", () => {
   const { menu, fireDocument } = load();
   menu.button.click();
@@ -91,10 +104,11 @@ test("cerrar sesión borra la foto en caché y llama a logout", () => {
 });
 
 test("actualiza la foto con la API y con el aviso del perfil", async () => {
-  const { menu, store } = load({ api: async (path) => (path === "/users/me" ? { avatar: "data:new" } : null) });
+  const NEW = "data:image/webp;base64,TkVX";
+  const { menu, store } = load({ api: async (path) => (path === "/users/me" ? { avatar: NEW } : null) });
   await menu.ready;
-  assert.strictEqual(store.sobremesa_avatar, "data:new");
-  assert.strictEqual(menu.button.children[0].src, "data:new");
+  assert.strictEqual(store.sobremesa_avatar, NEW);
+  assert.strictEqual(menu.button.children[0].src, NEW);
 
   global.window.dispatchEvent(new CustomEvent("sobremesa:avatar", { detail: { avatar: null } }));
   assert.strictEqual(store.sobremesa_avatar, undefined);

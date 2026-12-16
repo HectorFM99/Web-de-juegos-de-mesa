@@ -225,6 +225,16 @@ test("quitar la foto vuelve a la inicial y avisa al menú", async () => {
   assert.strictEqual(elements["profile-message"].textContent, "Foto eliminada.");
 });
 
+test("una foto guardada con formato no válido no se pinta", async () => {
+  const { page, elements } = load({
+    api: defaultApi({ "GET /users/me": () => ({ ...PROFILE, avatar: "javascript:alert(1)" }) }),
+  });
+  await page.ready;
+  assert.strictEqual(elements["profile-avatar"].textContent, "A");
+  assert.strictEqual(elements["profile-avatar"].children.length, 0);
+  assert.strictEqual(elements["profile-avatar-remove"].hidden, true);
+});
+
 test("si falla quitar la foto se muestra el error", async () => {
   const { page, elements } = load({
     api: defaultApi({ "DELETE /users/me/avatar": () => Promise.reject(new Error("sin red")) }),

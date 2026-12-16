@@ -6,6 +6,15 @@
  */
 
 const AVATAR_SIZE = 128;
+
+// Solo se aceptan fotos con el mismo formato que exige el backend: así nunca
+// acaba en img.src (ni en localStorage) algo que no sea una imagen en base64.
+const AVATAR_PATTERN = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/** Devuelve la foto si es un data URL de imagen válido; si no, null. */
+function safeAvatar(value) {
+  return typeof value === 'string' && AVATAR_PATTERN.test(value) ? value : null;
+}
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
@@ -80,7 +89,8 @@ function initProfile({ loadImage = (file) => createImageBitmap(file) } = {}) {
   }
 
   function renderAvatar() {
-    const { avatar, username } = state.profile;
+    const { username } = state.profile;
+    const avatar = safeAvatar(state.profile.avatar);
     if (avatar) {
       const img = document.createElement('img');
       img.src = avatar;
