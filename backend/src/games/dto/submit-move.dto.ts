@@ -1,18 +1,11 @@
-import { IsUUID, IsOptional, IsNumber, Allow } from 'class-validator';
+import { IsInt, IsUUID, Min } from 'class-validator';
 
 export class SubmitMoveDto {
   @IsUUID()
   gameId: string;
 
-  @IsOptional()
-  @IsNumber()
-  playerId?: number;
-
-  /**
-   * Estado del tablero tras la jugada. Llega como string JSON o como objeto.
-   * @Allow() lo mantiene a salvo del `whitelist` del ValidationPipe global,
-   * que elimina las propiedades sin decorador.
-   */
-  @Allow()
-  moveData: Record<string, unknown> | string;
+  /** Casilla (tres en raya, 0-8) o columna (Conecta 4, 0-6). El servidor valida el rango. */
+  @IsInt()
+  @Min(0)
+  position: number;
 }
