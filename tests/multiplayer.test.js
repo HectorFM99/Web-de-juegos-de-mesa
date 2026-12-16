@@ -2,327 +2,311 @@ const test = require("node:test");
 const assert = require("node:assert");
 
 const MODULE_PATH = "../js/multiplayer.js";
+const GAME_ID = "11111111-1111-4111-8111-111111111111";
 
-function flush() {
-  return new Promise((resolve) => setImmediate(resolve));
+function sleep(ms = 5) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function jsonResponse(data, ok = true) {
-  return { ok, json: async () => data };
-}
-
-function makeChannel(store) {
-  const channel = {
-    on(event, filter, handler) {
-      store.on = { event, filter, handler };
-      return channel;
-    },
-    subscribe(statusHandler) {
-      store.statusHandler = statusHandler;
-      return channel;
+function response(data, { ok = true, status = 200, invalidJson = false } = {}) {
+  return {
+    ok,
+    status,
+    json: async () => {
+      if (invalidJson) throw new SyntaxError("Unexpected token");
+      return data;
     },
   };
-  return channel;
 }
 
-function makeSupabase() {
-  const store = { channels: {}, removed: [] };
+/** Supabase falso: guarda los canales creados, los avisos enviados y los eliminados. */
+function makeSupabase({ throwOnChannel = false, sendRejects = false } = {}) {
+  const store = { channels: [], sent: [], removed: [], options: [] };
   const client = {
-    channel(name) {
-      store.channels[name] = {};
-      return makeChannel(store.channels[name]);
+    channel(name, options) {
+      if (throwOnChannel) throw new Error("sin realtime");
+      const channel = {
+        name,
+        on(type, filter, handler) {
+          Object.assign(channel, { type, filter, handler });
+          return channel;
+        },
+        subscribe(statusHandler) {
+          channel.statusHandler = statusHandler;
+          return channel;
+        },
+        send(message) {
+          store.sent.push(message);
+          return sendRejects ? Promise.reject(new Error("caído")) : Promise.resolve("ok");
+        },
+      };
+      store.channels.push(channel);
+      store.options.push(options);
+      return channel;
     },
     removeChannel(channel) {
       store.removed.push(channel);
     },
   };
-  return { store, factory: { createClient: () => client } };
+  const createdWith = [];
+  return {
+    store,
+    createdWith,
+    factory: {
+      createClient: (...args) => {
+        createdWith.push(args);
+        return client;
+      },
+    },
+  };
 }
 
 /**
- * Carga multiplayer.js con dobles de window, localStorage, fetch y alert.
- * `responses` es una lista de respuestas que fetch devuelve en orden.
+ * Carga multiplayer.js con un entorno nuevo. `routes` responde a cada
+ * "MÉTODO /ruta" (valor o función que devuelve la respuesta).
  */
-function load({ token = "tok", windowExtras = {}, responses = [] } = {}) {
-  const calls = { fetch: [], alerts: [] };
-  const queue = [...responses];
-  global.window = { location: { hostname: "localhost" }, ...windowExtras };
-  global.localStorage = {
-    getItem: (key) => (key === "sobremesa_token" ? token : null),
+function load({ token = "tok", apiUrl = "https://api.test", supabase, routes = {}, windowExtras = {} } = {}) {
+  const fetchCalls = [];
+  global.localStorage = { getItem: (key) => (key === "sobremesa_token" ? token : null) };
+  global.window = { SOBREMESA_API_URL: apiUrl, supabase, ...windowExtras };
+  global.fetch = async (url, init) => {
+    fetchCalls.push({ url, ...init });
+    const path = url.replace(apiUrl || "http://localhost:3000", "");
+    const route = routes[`${init.method} ${path}`];
+    const value = typeof route === "function" ? route() : route;
+    return value ?? response({});
   };
-  global.fetch = async (url, options) => {
-    calls.fetch.push({ url, options });
-    const next = queue.length > 1 ? queue.shift() : queue[0];
-    if (next instanceof Error) throw next;
-    return next ?? jsonResponse({});
-  };
-  global.alert = (msg) => calls.alerts.push(msg);
   delete require.cache[require.resolve(MODULE_PATH)];
-  require(MODULE_PATH);
-  return { mp: global.window.multiplayer, calls };
+  const mp = require(MODULE_PATH);
+  return { mp, fetchCalls };
 }
 
 test.beforeEach(() => {
-  test.mock.method(console, "log", () => {});
   test.mock.method(console, "warn", () => {});
   test.mock.method(console, "error", () => {});
 });
 
 test.afterEach(() => {
   test.mock.restoreAll();
+  delete global.fetch;
 });
 
-test("getApiBase resuelve local, producción y override", () => {
-  load();
-  assert.strictEqual(global.window.getApiBase(), "http://localhost:3000");
-
-  load({ windowExtras: { location: { hostname: "sobremesa.app" } } });
-  assert.strictEqual(global.window.getApiBase(), "https://web-de-juegos-de-mesa.onrender.com");
-
-  load({ windowExtras: { location: undefined } });
-  assert.strictEqual(global.window.getApiBase(), "http://localhost:3000");
-
-  load({ windowExtras: { SOBREMESA_API_URL: "https://api.test" } });
-  assert.strictEqual(global.window.getApiBase(), "https://api.test");
-
-  const custom = () => "https://custom";
-  load({ windowExtras: { getApiBase: custom } });
-  assert.strictEqual(global.window.getApiBase, custom);
-});
-
-test("initSupabase devuelve false sin cliente y true con cliente", () => {
+test("se expone en window.multiplayer", () => {
   const { mp } = load();
-  assert.strictEqual(mp.initSupabase(), false);
-
-  const { factory } = makeSupabase();
-  const loaded = load({ windowExtras: { supabase: factory } });
-  assert.strictEqual(loaded.mp.initSupabase(), true);
+  assert.strictEqual(global.window.multiplayer, mp);
 });
 
-test("createGame exige sesión", async () => {
-  const { mp, calls } = load({ token: null });
-  assert.strictEqual(await mp.createGame("TIC_TAC_TOE", {}), null);
-  assert.strictEqual(calls.alerts.length, 1);
-  assert.strictEqual(calls.fetch.length, 0);
+test("apiRequest exige sesión iniciada", async () => {
+  const { mp, fetchCalls } = load({ token: null });
+  await assert.rejects(mp.getGame(GAME_ID), /Debes iniciar sesión/);
+  assert.strictEqual(fetchCalls.length, 0);
 });
 
-test("createGame envía el tablero y guarda el id", async () => {
-  const { mp, calls } = load({ responses: [jsonResponse({ gameId: "g1" })] });
-  const data = await mp.createGame("TIC_TAC_TOE", { cells: [] });
-  assert.deepStrictEqual(data, { gameId: "g1" });
-  assert.strictEqual(mp.currentGameId, "g1");
-  assert.strictEqual(calls.fetch[0].url, "http://localhost:3000/games");
-  assert.strictEqual(calls.fetch[0].options.headers.Authorization, "Bearer tok");
-  assert.deepStrictEqual(JSON.parse(calls.fetch[0].options.body), {
-    gameType: "TIC_TAC_TOE",
-    boardState: '{"cells":[]}',
+test("apiRequest envía el token y solo pone JSON cuando hay cuerpo", async () => {
+  const { mp, fetchCalls } = load({ routes: { [`GET /games/${GAME_ID}`]: response({ gameId: GAME_ID }) } });
+  assert.deepStrictEqual(await mp.getGame(GAME_ID), { gameId: GAME_ID });
+  assert.deepStrictEqual(fetchCalls[0], {
+    url: `https://api.test/games/${GAME_ID}`,
+    method: "GET",
+    headers: { Authorization: "Bearer tok" },
+    body: undefined,
   });
 
-  await mp.createGame("TIC_TAC_TOE", '{"a":1}');
-  assert.strictEqual(JSON.parse(calls.fetch[1].options.body).boardState, '{"a":1}');
-});
-
-test("createGame lanza el error del servidor o uno por defecto", async () => {
-  let loaded = load({ responses: [jsonResponse({ message: "malo" }, false)] });
-  await assert.rejects(loaded.mp.createGame("X", "{}"), /malo/);
-  loaded = load({ responses: [jsonResponse({}, false)] });
-  await assert.rejects(loaded.mp.createGame("X", "{}"), /Error creando la partida/);
-});
-
-test("joinGame exige sesión, une y propaga errores", async () => {
-  let loaded = load({ token: null });
-  assert.strictEqual(await loaded.mp.joinGame("g1"), null);
-  assert.strictEqual(loaded.calls.alerts.length, 1);
-
-  loaded = load({ responses: [jsonResponse({ status: "PLAYING" })] });
-  assert.deepStrictEqual(await loaded.mp.joinGame("g2"), { status: "PLAYING" });
-  assert.strictEqual(loaded.mp.currentGameId, "g2");
-  assert.strictEqual(loaded.calls.fetch[0].url, "http://localhost:3000/games/g2/join");
-
-  loaded = load({ responses: [jsonResponse({ message: "llena" }, false)] });
-  await assert.rejects(loaded.mp.joinGame("g3"), /llena/);
-  loaded = load({ responses: [jsonResponse({}, false)] });
-  await assert.rejects(loaded.mp.joinGame("g3"), /Error uniéndose/);
-});
-
-test("getGame y getActiveGames devuelven datos o valores vacíos", async () => {
-  let loaded = load({ token: null });
-  assert.strictEqual(await loaded.mp.getGame("g1"), null);
-  assert.deepStrictEqual(await loaded.mp.getActiveGames(), []);
-
-  loaded = load({ responses: [jsonResponse({ gameId: "g1" })] });
-  assert.deepStrictEqual(await loaded.mp.getGame("g1"), { gameId: "g1" });
-  assert.deepStrictEqual(await loaded.mp.getActiveGames(), { gameId: "g1" });
-
-  loaded = load({ responses: [jsonResponse({}, false)] });
-  assert.strictEqual(await loaded.mp.getGame("g1"), null);
-  assert.deepStrictEqual(await loaded.mp.getActiveGames(), []);
-});
-
-test("submitMove exige sesión, envía la jugada y propaga errores", async () => {
-  let loaded = load({ token: null });
-  assert.strictEqual(await loaded.mp.submitMove("g1", 1, {}), null);
-
-  loaded = load({ responses: [jsonResponse({ ok: 1 })] });
-  assert.deepStrictEqual(await loaded.mp.submitMove("g1", 1, { boardState: 1 }), { ok: 1 });
-  assert.deepStrictEqual(JSON.parse(loaded.calls.fetch[0].options.body), {
-    gameId: "g1",
-    playerId: 1,
-    moveData: '{"boardState":1}',
+  await mp.createGame("TIC_TAC_TOE");
+  assert.deepStrictEqual(fetchCalls[1], {
+    url: "https://api.test/games",
+    method: "POST",
+    headers: { Authorization: "Bearer tok", "Content-Type": "application/json" },
+    body: JSON.stringify({ gameType: "TIC_TAC_TOE" }),
   });
-  await loaded.mp.submitMove("g1", 1, "raw");
-  assert.strictEqual(JSON.parse(loaded.calls.fetch[1].options.body).moveData, "raw");
-
-  loaded = load({ responses: [jsonResponse({ message: "turno" }, false)] });
-  await assert.rejects(loaded.mp.submitMove("g1", 1, "x"), /turno/);
-  loaded = load({ responses: [jsonResponse({}, false)] });
-  await assert.rejects(loaded.mp.submitMove("g1", 1, "x"), /Error enviando jugada/);
 });
 
-test("sendMessage y getMessages", async () => {
-  let loaded = load({ token: null });
-  assert.strictEqual(await loaded.mp.sendMessage("g1", "hola"), null);
-  assert.deepStrictEqual(await loaded.mp.getMessages("g1"), []);
-
-  loaded = load({ responses: [jsonResponse({ id: 1 })] });
-  assert.deepStrictEqual(await loaded.mp.sendMessage("g1", "hola"), { id: 1 });
-  assert.strictEqual(loaded.calls.fetch[0].url, "http://localhost:3000/games/g1/messages");
-  assert.deepStrictEqual(await loaded.mp.getMessages("g1"), { id: 1 });
-
-  loaded = load({ responses: [jsonResponse({ message: "no" }, false)] });
-  await assert.rejects(loaded.mp.sendMessage("g1", "x"), /no/);
-  assert.deepStrictEqual(await loaded.mp.getMessages("g1"), []);
-  loaded = load({ responses: [jsonResponse({}, false)] });
-  await assert.rejects(loaded.mp.sendMessage("g1", "x"), /Error enviando mensaje/);
+test("apiRequest usa localhost:3000 si config.js no definió la API", async () => {
+  const { mp, fetchCalls } = load({ apiUrl: null });
+  await mp.getActiveGames();
+  assert.strictEqual(fetchCalls[0].url, "http://localhost:3000/games");
 });
 
-test("subscribeToGameUpdates usa Realtime y limpia el canal", () => {
-  const { store, factory } = makeSupabase();
-  const { mp } = load({ windowExtras: { supabase: factory } });
-  mp.initSupabase();
+test("apiRequest convierte los errores del servidor en Error legible", async () => {
+  const { mp } = load({
+    routes: {
+      "POST /games": response({ message: ["gameType inválido", "otro"] }, { ok: false, status: 400 }),
+      "POST /games/move": response({ message: "No es tu turno" }, { ok: false, status: 400 }),
+      "GET /games": response(null, { ok: false, status: 502, invalidJson: true }),
+    },
+  });
+  await assert.rejects(mp.createGame("X"), { message: "gameType inválido. otro" });
+  await assert.rejects(mp.submitMove(GAME_ID, 1), { message: "No es tu turno" });
+  await assert.rejects(mp.getActiveGames(), { message: "Error 502 del servidor" });
+});
 
-  const received = [];
-  const unsubscribe = mp.subscribeToGameUpdates("g1", (game) => received.push(game));
-  const channel = store.channels["game-g1"];
-  assert.strictEqual(channel.on.filter.filter, "id=eq.g1");
+test("cada operación llama a su endpoint", async () => {
+  const { mp, fetchCalls } = load();
+  await mp.joinGame(GAME_ID);
+  await mp.submitMove(GAME_ID, 4);
+  await mp.resignGame(GAME_ID);
+  await mp.sendMessage(GAME_ID, "hola");
+  await mp.getMessages(GAME_ID);
+  assert.deepStrictEqual(
+    fetchCalls.map((c) => [c.method, c.url.replace("https://api.test", ""), c.body]),
+    [
+      ["POST", `/games/${GAME_ID}/join`, undefined],
+      ["POST", "/games/move", JSON.stringify({ gameId: GAME_ID, position: 4 })],
+      ["PATCH", `/games/${GAME_ID}/resign`, undefined],
+      ["POST", `/games/${GAME_ID}/messages`, JSON.stringify({ message: "hola" })],
+      ["GET", `/games/${GAME_ID}/messages`, undefined],
+    ],
+  );
+});
 
-  channel.on.handler({ new: { id: "g1" } });
-  channel.on.handler({ record: { id: "g1", r: true } });
-  assert.deepStrictEqual(received, [{ id: "g1" }, { id: "g1", r: true }]);
+test("startPolling avisa solo cuando cambian la partida o el chat", async () => {
+  let updatedAt = "t1";
+  let messages = [];
+  const { mp } = load({
+    routes: {
+      [`GET /games/${GAME_ID}`]: () => response({ updatedAt }),
+      [`GET /games/${GAME_ID}/messages`]: () => response(messages),
+    },
+  });
+  const changes = [];
+  const stop = mp.startPolling(GAME_ID, (kind) => changes.push(kind), 1);
+  await sleep(10);
+  assert.deepStrictEqual(changes, [], "la primera lectura solo fija la referencia");
+
+  updatedAt = "t2";
+  await sleep(10);
+  assert.deepStrictEqual(changes, ["game"]);
+
+  messages = [{ id: 3 }];
+  await sleep(10);
+  assert.deepStrictEqual(changes, ["game", "chat"]);
+
+  stop();
+  updatedAt = "t3";
+  await sleep(10);
+  assert.deepStrictEqual(changes, ["game", "chat"]);
+});
+
+test("startPolling sigue intentándolo si el servidor falla", async () => {
+  let fail = true;
+  const { mp, fetchCalls } = load({
+    routes: {
+      [`GET /games/${GAME_ID}`]: () => (fail ? response({ message: "caído" }, { ok: false, status: 500 }) : response({ updatedAt: "a" })),
+      [`GET /games/${GAME_ID}/messages`]: () => response([]),
+    },
+  });
+  const stop = mp.startPolling(GAME_ID, () => {}, 1);
+  await sleep(10);
+  assert.ok(console.error.mock.calls.length > 0);
+  fail = false;
+  const before = fetchCalls.length;
+  await sleep(10);
+  stop();
+  assert.ok(fetchCalls.length > before);
+});
+
+test("startPolling no avisa si se paró mientras esperaba la respuesta", async () => {
+  let release;
+  const { mp } = load({
+    routes: {
+      [`GET /games/${GAME_ID}`]: () => new Promise((resolve) => (release = () => resolve(response({ updatedAt: "x" })))),
+      [`GET /games/${GAME_ID}/messages`]: () => response([]),
+    },
+  });
+  const changes = [];
+  const stop = mp.startPolling(GAME_ID, (kind) => changes.push(kind), 1);
+  await sleep(1);
+  stop();
+  release();
+  await sleep(5);
+  assert.deepStrictEqual(changes, []);
+});
+
+test("subscribe sin Supabase usa polling", async () => {
+  const { mp, fetchCalls } = load();
+  const sub = mp.subscribe(GAME_ID, () => {}, { intervalMs: 1 });
+  assert.strictEqual(sub.realtime, false);
+  sub.notify("game"); // sin canal: no hace nada
+  await sleep(5);
+  sub.stop();
+  assert.ok(fetchCalls.length >= 2);
+});
+
+test("subscribe usa un canal Broadcast por partida", async () => {
+  const supa = makeSupabase();
+  const { mp, fetchCalls } = load({ supabase: supa.factory });
+  const changes = [];
+  const sub = mp.subscribe(GAME_ID, (kind) => changes.push(kind));
+
+  assert.strictEqual(sub.realtime, true);
+  const [channel] = supa.store.channels;
+  assert.strictEqual(channel.name, `game:${GAME_ID}`);
+  assert.deepStrictEqual(supa.store.options[0], { config: { broadcast: { self: false } } });
+  assert.deepStrictEqual([channel.type, channel.filter], ["broadcast", { event: "update" }]);
+  assert.strictEqual(supa.createdWith[0][0], "https://xxeeoephfrtdzuxckbto.supabase.co");
+
+  channel.handler({ payload: { kind: "chat" } });
+  channel.handler({});
+  assert.deepStrictEqual(changes, ["chat", "game"]);
+
+  sub.notify("game");
+  assert.deepStrictEqual(supa.store.sent, [{ type: "broadcast", event: "update", payload: { kind: "game" } }]);
 
   channel.statusHandler("SUBSCRIBED");
-  assert.strictEqual(typeof unsubscribe, "function");
-  unsubscribe();
-  unsubscribe();
-  assert.strictEqual(store.removed.length, 1);
+  assert.strictEqual(fetchCalls.length, 0, "con Realtime no se consulta al servidor");
+
+  sub.stop();
+  assert.deepStrictEqual(supa.store.removed, [channel]);
+  sub.notify("game");
+  assert.strictEqual(supa.store.sent.length, 1);
+
+  // El cliente de Supabase se crea una sola vez.
+  mp.subscribe(GAME_ID, () => {}).stop();
+  assert.strictEqual(supa.createdWith.length, 1);
 });
 
-test("subscribeToMessages usa Realtime y limpia el canal", () => {
-  const { store, factory } = makeSupabase();
-  const { mp } = load({ windowExtras: { supabase: factory } });
-  mp.initSupabase();
-
-  const received = [];
-  const unsubscribe = mp.subscribeToMessages("g1", (msg) => received.push(msg));
-  const channel = store.channels["messages-g1"];
-  assert.strictEqual(channel.on.filter.filter, "gameId=eq.g1");
-  channel.on.handler({ new: { id: 1 } });
-  channel.on.handler({ record: { id: 2 } });
-  assert.deepStrictEqual(received, [{ id: 1 }, { id: 2 }]);
-
-  channel.statusHandler("SUBSCRIBED");
-  unsubscribe();
-  unsubscribe();
-  assert.strictEqual(store.removed.length, 1);
-});
-
-test("los errores de canal caen a polling", async () => {
-  const { store, factory } = makeSupabase();
-  const { mp, calls } = load({
-    windowExtras: { supabase: factory },
-    responses: [jsonResponse([])],
-  });
-  mp.initSupabase();
-  mp.subscribeToGameUpdates("g1", () => {});
-  mp.subscribeToMessages("g1", () => {});
-  store.channels["game-g1"].statusHandler("CHANNEL_ERROR");
-  store.channels["messages-g1"].statusHandler("CHANNEL_ERROR");
-  await flush();
-  assert.strictEqual(calls.fetch.length, 2);
-});
-
-test("si Realtime lanza al conectar, se usa polling", async () => {
-  const broken = { createClient: () => ({ channel: () => { throw new Error("ws"); } }) };
-  const { mp, calls } = load({ windowExtras: { supabase: broken }, responses: [jsonResponse([])] });
-  mp.initSupabase();
-  assert.strictEqual(typeof mp.subscribeToGameUpdates("g1", () => {}), "function");
-  assert.strictEqual(typeof mp.subscribeToMessages("g1", () => {}), "function");
-  await flush();
-  assert.strictEqual(calls.fetch.length, 2);
-});
-
-test("polling de partida: notifica cambios nuevos y se reprograma", async () => {
-  const timers = [];
-  test.mock.method(global, "setTimeout", (fn, ms) => timers.push({ fn, ms }));
+test("subscribe permite configurar Supabase desde window", () => {
+  const supa = makeSupabase();
   const { mp } = load({
-    responses: [
-      jsonResponse({ updatedAt: 5 }),
-      jsonResponse({ updatedAt: 5 }),
-      new Error("red"),
-    ],
+    supabase: supa.factory,
+    windowExtras: { SOBREMESA_SUPABASE_URL: "https://otro.supabase.co", SOBREMESA_SUPABASE_PUBLISHABLE_KEY: "k" },
   });
-  mp.currentGameId = "g1";
-  const received = [];
-  const unsubscribe = mp.subscribeToGameUpdates("g1", (g) => received.push(g));
-  await flush();
-  assert.deepStrictEqual(received, [{ updatedAt: 5 }]);
-  assert.strictEqual(timers[0].ms, 2000);
-
-  await timers[0].fn(); // mismo updatedAt: no notifica
-  await timers[1].fn(); // error de red: se registra y sigue
-  assert.strictEqual(received.length, 1);
-  assert.strictEqual(timers.length, 3);
-
-  unsubscribe();
-  assert.strictEqual(mp.currentGameId, null);
+  mp.subscribe(GAME_ID, () => {}).stop();
+  assert.deepStrictEqual(supa.createdWith[0], ["https://otro.supabase.co", "k"]);
 });
 
-test("polling de mensajes: notifica solo mensajes nuevos", async () => {
-  const timers = [];
-  test.mock.method(global, "setTimeout", (fn, ms) => timers.push({ fn, ms }));
-  const { mp } = load({
-    responses: [
-      jsonResponse([{ id: 1 }, { id: 2 }]),
-      jsonResponse([{ id: 1 }, { id: 2 }]),
-      jsonResponse([]),
-      new Error("red"),
-    ],
-  });
-  mp.currentGameId = "g1";
-  const received = [];
-  const unsubscribe = mp.subscribeToMessages("g1", (m) => received.push(m));
-  await flush();
-  assert.deepStrictEqual(received, [{ id: 2 }]);
-  assert.strictEqual(timers[0].ms, 3000);
-
-  await timers[0].fn();
-  await timers[1].fn();
-  await timers[2].fn();
-  assert.strictEqual(received.length, 1);
-
-  unsubscribe();
-  assert.strictEqual(mp.currentGameId, null);
+test("subscribe pasa a polling si el canal falla", async () => {
+  const supa = makeSupabase();
+  const { mp, fetchCalls } = load({ supabase: supa.factory });
+  const sub = mp.subscribe(GAME_ID, () => {}, { intervalMs: 1 });
+  const [channel] = supa.store.channels;
+  channel.statusHandler("CHANNEL_ERROR");
+  channel.statusHandler("TIMED_OUT"); // no arranca un segundo polling
+  assert.strictEqual(sub.realtime, false);
+  await sleep(5);
+  sub.stop();
+  const afterStop = fetchCalls.length;
+  assert.ok(afterStop >= 2);
+  await sleep(5);
+  assert.strictEqual(fetchCalls.length, afterStop);
 });
 
-test("leaveGame elimina los canales activos", () => {
-  const { store, factory } = makeSupabase();
-  const { mp } = load({ windowExtras: { supabase: factory } });
-  mp.leaveGame(); // sin canales: no hace nada
-  mp.initSupabase();
-  mp.currentGameId = "g1";
-  mp.subscribeToGameUpdates("g1", () => {});
-  mp.subscribeToMessages("g1", () => {});
-  mp.leaveGame();
-  assert.strictEqual(store.removed.length, 2);
-  assert.strictEqual(mp.currentGameId, null);
+test("subscribe pasa a polling si no se puede crear el canal", async () => {
+  const supa = makeSupabase({ throwOnChannel: true });
+  const { mp, fetchCalls } = load({ supabase: supa.factory });
+  const sub = mp.subscribe(GAME_ID, () => {}, { intervalMs: 1 });
+  await sleep(5);
+  sub.stop();
+  assert.ok(fetchCalls.length >= 2);
+  assert.deepStrictEqual(supa.store.removed, []);
+});
+
+test("notify registra el error si el aviso no se puede enviar", async () => {
+  const supa = makeSupabase({ sendRejects: true });
+  const { mp } = load({ supabase: supa.factory });
+  const sub = mp.subscribe(GAME_ID, () => {});
+  sub.notify("chat");
+  await sleep(1);
+  assert.match(console.error.mock.calls.at(-1).arguments[0], /aviso por Realtime/);
+  sub.stop();
 });

@@ -2,337 +2,456 @@ const test = require("node:test");
 const assert = require("node:assert");
 
 const MODULE_PATH = "../js/game-online.js";
+const GAME_ID = "11111111-1111-4111-8111-111111111111";
+const IDS = [
+  "online-toggle",
+  "online-panel",
+  "online-lobby",
+  "online-create",
+  "online-join-form",
+  "online-game-id",
+  "online-error",
+  "online-game",
+  "online-game-code",
+  "online-copy",
+  "online-leave",
+  "online-players",
+  "online-messages",
+  "online-chat-form",
+  "online-message-input",
+  "reset",
+];
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-function makeElement() {
+function makeElement(tag = "div") {
+  const listeners = {};
+  const attributes = {};
   return {
-    hidden: undefined,
-    style: {},
+    tagName: tag.toUpperCase(),
+    hidden: false,
+    disabled: false,
+    className: "",
     textContent: "",
+    value: "",
     children: [],
     scrollTop: 0,
     scrollHeight: 120,
-    appendChild(child) {
-      this.children.push(child);
+    addEventListener(type, handler) {
+      listeners[type] = handler;
     },
-    replaceChildren() {
-      this.children = [];
+    fire(type, event = {}) {
+      let prevented = false;
+      listeners[type]?.({ preventDefault: () => (prevented = true), ...event });
+      return prevented;
+    },
+    setAttribute(name, value) {
+      attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return attributes[name] ?? null;
+    },
+    append(...nodes) {
+      this.children.push(...nodes);
+    },
+    replaceChildren(...nodes) {
+      this.children = nodes;
     },
   };
 }
 
-// Elemento creado con createElement: innerHTML refleja textContent escapado,
-// como haría el navegador.
-function createElement() {
-  const el = { className: "", style: {}, _text: "", _html: null };
-  Object.defineProperty(el, "textContent", {
-    get() {
-      return this._text;
-    },
-    set(value) {
-      this._text = String(value);
-    },
-  });
-  Object.defineProperty(el, "innerHTML", {
-    get() {
-      return this._html ?? this._text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    },
-    set(value) {
-      this._html = value;
-    },
-  });
-  return el;
+function playingGame(overrides = {}) {
+  return {
+    gameId: GAME_ID,
+    status: "PLAYING",
+    myIndex: 0,
+    isMyTurn: true,
+    boardState: { cells: new Array(9).fill(""), done: false, winner: null },
+    players: { player1: { id: 7, username: "ana" }, player2: { id: 8, username: "bob" } },
+    ...overrides,
+  };
 }
 
 function makeMultiplayer(overrides = {}) {
   const calls = {};
-  const record = (name, value) => (...args) => {
-    calls[name] ??= [];
-    calls[name].push(args);
-    return typeof value === "function" ? value(...args) : value;
-  };
-  const mp = {
-    currentGameId: null,
-    initSupabase: record("initSupabase", true),
-    createGame: record("createGame", Promise.resolve({ gameId: "g1" })),
-    joinGame: record("joinGame", Promise.resolve({ gameType: "tic-tac-toe" })),
-    getGame: record("getGame", Promise.resolve({ boardState: { cells: [] } })),
-    getMessages: record("getMessages", Promise.resolve([{ message: "hola", createdAt: 0, user: { username: "ana" } }])),
-    sendMessage: record("sendMessage", Promise.resolve({})),
-    submitMove: record("submitMove", Promise.resolve({})),
-    subscribeToGameUpdates: record("subscribeToGameUpdates", () => record("unsubscribe")),
-    subscribeToMessages: record("subscribeToMessages", () => record("unsubscribeChat")),
-    ...overrides,
-  };
-  return { mp, calls };
-}
-
-/**
- * Carga game-online.js con un DOM mínimo. `ids` decide qué elementos existen.
- */
-function load({
-  multiplayer,
-  ids = ["online-panel", "online-lobby", "online-game", "online-game-code", "online-messages"],
-  readyState = "complete",
-  user = { id: 7 },
-  windowExtras = {},
-} = {}) {
-  const elements = Object.fromEntries(ids.map((id) => [id, makeElement()]));
-  const listeners = {};
-  const alerts = [];
-  global.document = {
-    readyState,
-    getElementById: (id) => elements[id] ?? null,
-    createElement,
-    addEventListener: (type, fn) => {
-      listeners[type] = fn;
+  const subscription = {
+    notified: [],
+    stopped: 0,
+    notify(kind) {
+      this.notified.push(kind);
+    },
+    stop() {
+      this.stopped++;
     },
   };
-  global.localStorage = { getItem: () => (user ? JSON.stringify(user) : null) };
-  global.alert = (msg) => alerts.push(msg);
-  global.window = { multiplayer, ...windowExtras };
+  const record = (name, impl) => (...args) => {
+    calls[name] ??= [];
+    calls[name].push(args);
+    return impl(...args);
+  };
+  const mp = {
+    createGame: record("createGame", async () => ({ gameId: GAME_ID })),
+    joinGame: record("joinGame", async () => ({ gameId: GAME_ID })),
+    getGame: record("getGame", async () => playingGame()),
+    getMessages: record("getMessages", async () => [
+      { id: 1, message: "hola", createdAt: 0, user: { id: 7, username: "ana" } },
+      { id: 2, message: "<b>ey</b>", createdAt: 0, user: { id: 8, username: "bob" } },
+    ]),
+    sendMessage: record("sendMessage", async () => ({})),
+    submitMove: record("submitMove", async () => ({})),
+    resignGame: record("resignGame", async () => ({})),
+    subscribe: record("subscribe", (gameId, onChange) => {
+      subscription.onChange = onChange;
+      return subscription;
+    }),
+    ...overrides,
+  };
+  return { mp, calls, subscription };
+}
+
+function makeBoardApi() {
+  const renders = [];
+  let resets = 0;
+  const api = {
+    renderTicTacToe: (board, options) => renders.push({ type: "tic", board, options }),
+    renderConnectFour: (board, options) => renders.push({ type: "c4", board, options }),
+    reset: () => resets++,
+  };
+  return { api, renders, resets: () => resets };
+}
+
+/** Carga game-online.js con un DOM falso. */
+function load({ mp, game = "tic-tac-toe", ids = IDS, readyState = "complete", user = { id: 7 }, boardApi } = {}) {
+  const elements = Object.fromEntries(ids.map((id) => [id, makeElement()]));
+  const domListeners = {};
+  const board = boardApi ?? makeBoardApi();
+  global.document = {
+    readyState,
+    body: { dataset: { game } },
+    getElementById: (id) => elements[id] ?? null,
+    createElement: makeElement,
+    addEventListener: (type, fn) => {
+      domListeners[type] = fn;
+    },
+  };
+  global.localStorage = { getItem: () => (user === undefined ? "{no json" : JSON.stringify(user)) };
+  global.window = { multiplayer: mp, sobremesaBoard: board.api };
   delete require.cache[require.resolve(MODULE_PATH)];
-  require(MODULE_PATH);
-  return { win: global.window, elements, listeners, alerts };
+  const mod = require(MODULE_PATH);
+  return { mod, elements, domListeners, board, controller: global.window.onlineGame };
 }
 
 test.beforeEach(() => {
-  test.mock.method(console, "warn", () => {});
   test.mock.method(console, "error", () => {});
 });
 
 test.afterEach(() => {
   test.mock.restoreAll();
+  delete global.navigator;
 });
 
-test("initOnlineMode falla sin multiplayer.js", () => {
-  const { win } = load({ ids: [] });
-  assert.strictEqual(win.initOnlineMode(), false);
+test("statusText describe cada estado de la partida", () => {
+  const { mod } = load({ mp: makeMultiplayer().mp });
+  const tic = mod.ONLINE_GAMES["tic-tac-toe"];
+  const c4 = mod.ONLINE_GAMES["connect-four"];
+  assert.match(mod.statusText(playingGame({ status: "WAITING" }), tic), /Esperando rival/);
+  assert.strictEqual(mod.statusText(playingGame(), tic), "Tu turno (juegas con X)");
+  assert.strictEqual(mod.statusText(playingGame({ myIndex: 1 }), c4), "Tu turno (juegas con amarillas)");
+  assert.strictEqual(mod.statusText(playingGame({ isMyTurn: false }), tic), "Turno del rival…");
+  const finished = (board, myIndex = 0) => playingGame({ status: "FINISHED", myIndex, boardState: board });
+  assert.strictEqual(mod.statusText(finished({ done: true, winner: "X" }), tic), "¡Has ganado!");
+  assert.match(mod.statusText(finished({ done: true, winner: "X" }, 1), tic), /Has perdido/);
+  assert.match(mod.statusText(finished({ done: true, winner: null }), tic), /Empate/);
+  assert.match(mod.statusText(finished({ done: false, winner: null }), tic), /abandono/);
+  assert.match(mod.statusText(playingGame({ status: "FINISHED", boardState: undefined }), tic), /abandono/);
 });
 
-test("initOnlineMode avisa si Supabase no está disponible", () => {
-  const { mp } = makeMultiplayer({ initSupabase: () => false });
-  const { win } = load({ multiplayer: mp, ids: [], user: null });
-  assert.strictEqual(win.initOnlineMode(), true);
+test("playersText muestra los nombres o el hueco libre", () => {
+  const { mod } = load({ mp: makeMultiplayer().mp });
+  assert.strictEqual(mod.playersText(playingGame()), "ana contra bob");
+  assert.strictEqual(mod.playersText({ players: { player1: { username: "ana" }, player2: null } }), "ana contra esperando…");
+  assert.strictEqual(mod.playersText({}), "— contra esperando…");
 });
 
-test("se autoinicializa al cargar si hay panel online", () => {
-  const { mp, calls } = makeMultiplayer();
-  load({ multiplayer: mp });
-  assert.strictEqual(calls.initSupabase.length, 1);
+test("chatMessageElement usa textContent y marca los mensajes propios", () => {
+  const { mod } = load({ mp: makeMultiplayer().mp });
+  const mine = mod.chatMessageElement({ message: "<img onerror=x>", createdAt: 0, user: { id: 7, username: "<ana>" } }, 7);
+  assert.strictEqual(mine.className, "chat-message is-mine");
+  assert.deepStrictEqual(mine.children.map((c) => c.textContent).filter((_, i) => i !== 1), ["<ana>", "<img onerror=x>"]);
+  const other = mod.chatMessageElement({ message: "hola", createdAt: 0 }, 7);
+  assert.strictEqual(other.className, "chat-message");
+  assert.strictEqual(other.children[0].textContent, "Jugador");
 });
 
-test("espera a DOMContentLoaded si el documento está cargando", () => {
-  const { mp, calls } = makeMultiplayer();
-  const { listeners } = load({ multiplayer: mp, readyState: "loading" });
-  assert.strictEqual(calls.initSupabase, undefined);
-  listeners.DOMContentLoaded();
-  assert.strictEqual(calls.initSupabase.length, 1);
-
-  const other = makeMultiplayer();
-  const loaded = load({ multiplayer: other.mp, readyState: "loading", ids: [] });
-  loaded.listeners.DOMContentLoaded();
-  assert.strictEqual(other.calls.initSupabase, undefined);
-});
-
-test("createOnlineGame crea la partida, muestra la UI y se suscribe", async () => {
-  const { mp, calls } = makeMultiplayer();
-  const { win, elements } = load({ multiplayer: mp, windowExtras: { getState: () => ({ cells: [] }) } });
-  const result = await win.createOnlineGame("tic-tac-toe");
-  await flush();
-
-  assert.deepStrictEqual(result, { gameId: "g1" });
-  assert.deepStrictEqual(calls.createGame[0], ["TIC_TAC_TOE", '{"cells":[]}']);
-  assert.strictEqual(elements["online-panel"].hidden, false);
-  assert.strictEqual(elements["online-lobby"].style.display, "none");
-  assert.strictEqual(elements["online-game"].style.display, "flex");
-  assert.strictEqual(elements["online-game-code"].textContent, "g1");
-  assert.strictEqual(elements["online-messages"].children.length, 1);
-  assert.match(elements["online-messages"].children[0].innerHTML, /ana/);
-  assert.strictEqual(calls.subscribeToGameUpdates[0][0], "g1");
-});
-
-test("createOnlineGame sin estado inicial no crea nada", async () => {
-  const { mp, calls } = makeMultiplayer();
-  mp.currentGameId = "existing";
-  const { win } = load({ multiplayer: mp });
-  assert.strictEqual(await win.createOnlineGame("tic-tac-toe"), null);
-  assert.strictEqual(calls.createGame, undefined);
-});
-
-test("createOnlineGame devuelve null si el servidor no responde partida", async () => {
-  const { mp } = makeMultiplayer({ createGame: async () => null });
-  const { win } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  assert.strictEqual(await win.createOnlineGame("connect-four"), null);
-});
-
-test("createOnlineGame avisa del error", async () => {
-  const { mp } = makeMultiplayer({ createGame: async () => { throw new Error("sin sesión"); } });
-  const { win, alerts } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  assert.strictEqual(await win.createOnlineGame("tic-tac-toe"), null);
-  assert.deepStrictEqual(alerts, ["sin sesión"]);
-});
-
-test("joinOnlineGame se une, pinta el estado y recibe actualizaciones", async () => {
-  const rendered = [];
-  const { mp, calls } = makeMultiplayer();
-  const { win } = load({
-    multiplayer: mp,
-    windowExtras: { renderTicTacToe: (state) => rendered.push(state) },
-  });
-  const result = await win.joinOnlineGame("g9");
-  assert.deepStrictEqual(result, { gameType: "tic-tac-toe" });
-  assert.deepStrictEqual(rendered, [{ cells: [] }]);
-
-  const onUpdate = calls.subscribeToGameUpdates[0][1];
-  onUpdate({ boardState: { cells: ["X"] } });
-  onUpdate({});
-  assert.strictEqual(rendered.length, 2);
-});
-
-test("joinOnlineGame sin estado inicial no pinta", async () => {
-  const rendered = [];
-  const { mp } = makeMultiplayer({ getGame: async () => null });
-  const { win } = load({ multiplayer: mp, windowExtras: { renderTicTacToe: (s) => rendered.push(s) } });
-  await win.joinOnlineGame("g9");
-  assert.strictEqual(rendered.length, 0);
-});
-
-test("joinOnlineGame devuelve null si no se pudo unir o hay error", async () => {
-  let { mp } = makeMultiplayer({ joinGame: async () => null });
-  let loaded = load({ multiplayer: mp });
-  assert.strictEqual(await loaded.win.joinOnlineGame("g9"), null);
-
-  ({ mp } = makeMultiplayer({ joinGame: async () => { throw new Error("llena"); } }));
-  loaded = load({ multiplayer: mp });
-  assert.strictEqual(await loaded.win.joinOnlineGame("g9"), null);
-  assert.deepStrictEqual(loaded.alerts, ["llena"]);
-});
-
-test("los mensajes nuevos se añaden al chat y se escapan", async () => {
-  const { mp, calls } = makeMultiplayer();
-  const { win, elements } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  await win.createOnlineGame("tic-tac-toe");
-  await flush();
-
-  const onMessage = calls.subscribeToMessages[0][1];
-  onMessage({ message: "<b>x</b>", createdAt: 0 });
-  onMessage(null);
-  const messages = elements["online-messages"];
-  assert.strictEqual(messages.children.length, 2);
-  assert.match(messages.children[1].innerHTML, /Usuario/);
-  assert.match(messages.children[1].innerHTML, /&lt;b&gt;x&lt;\/b&gt;/);
-  assert.strictEqual(messages.scrollTop, 120);
-});
-
-test("loadChatHistory no hace nada sin partida y registra errores", async () => {
-  const { mp } = makeMultiplayer({ getMessages: async () => { throw new Error("red"); } });
-  const { win } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  await win.loadChatHistory();
-  await win.createOnlineGame("tic-tac-toe");
-  await flush();
-  assert.strictEqual(console.error.mock.calls.length, 1);
-});
-
-test("sin contenedor de mensajes el chat se ignora", async () => {
-  const { mp, calls } = makeMultiplayer();
-  const { win } = load({ multiplayer: mp, ids: [], windowExtras: { getState: () => ({}) } });
-  await win.createOnlineGame("tic-tac-toe");
-  calls.subscribeToMessages[0][1]({ message: "hola", createdAt: 0 });
-  assert.strictEqual(calls.getMessages, undefined);
-});
-
-test("sendChatMessage envía solo texto con partida activa", async () => {
-  const { mp, calls } = makeMultiplayer();
-  const { win } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  await win.sendChatMessage("hola");
-  assert.strictEqual(calls.sendMessage, undefined);
-
-  await win.createOnlineGame("tic-tac-toe");
-  await win.sendChatMessage("   ");
-  await win.sendChatMessage("hola");
-  assert.deepStrictEqual(calls.sendMessage, [["g1", "hola"]]);
-});
-
-test("sendChatMessage registra errores", async () => {
-  const { mp } = makeMultiplayer({ sendMessage: async () => { throw new Error("x"); } });
-  const { win } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  await win.createOnlineGame("tic-tac-toe");
-  await win.sendChatMessage("hola");
-  assert.ok(console.error.mock.calls.length >= 1);
-});
-
-test("submitOnlineMove envía el estado actual", async () => {
-  const { mp, calls } = makeMultiplayer();
-  const state = { cells: ["X"] };
-  const { win } = load({ multiplayer: mp, windowExtras: { getState: () => state } });
-  await win.submitOnlineMove();
-  assert.strictEqual(calls.submitMove, undefined);
-
-  await win.createOnlineGame("tic-tac-toe");
-  await win.submitOnlineMove();
-  assert.deepStrictEqual(calls.submitMove[0], ["g1", 7, { boardState: state }]);
-});
-
-test("submitOnlineMove sin estado o con error no rompe", async () => {
-  let currentState = {};
-  const { mp } = makeMultiplayer({ submitMove: async () => { throw new Error("no es tu turno"); } });
-  const { win, alerts } = load({ multiplayer: mp, windowExtras: { getState: () => currentState } });
-  await win.createOnlineGame("tic-tac-toe");
-  await win.submitOnlineMove();
-  assert.deepStrictEqual(alerts, ["no es tu turno"]);
-
-  currentState = null;
-  await win.submitOnlineMove();
-  assert.strictEqual(alerts.length, 1);
-});
-
-test("leaveOnlineGame cancela suscripciones y reinicia el estado", async () => {
-  const { mp, calls } = makeMultiplayer();
-  const { win } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  win.leaveOnlineGame(); // sin partida: no hace nada
-
-  await win.createOnlineGame("tic-tac-toe");
-  win.leaveOnlineGame();
-  assert.strictEqual(calls.unsubscribe.length, 1);
-  assert.strictEqual(calls.unsubscribeChat.length, 1);
-
-  await win.sendChatMessage("hola");
-  assert.strictEqual(calls.sendMessage, undefined);
-});
-
-test("leaveOnlineGame tolera suscripciones no cancelables", async () => {
-  const { mp } = makeMultiplayer({
-    subscribeToGameUpdates: () => null,
-    subscribeToMessages: () => null,
-  });
-  const { win } = load({ multiplayer: mp, windowExtras: { getState: () => ({}) } });
-  await win.createOnlineGame("tic-tac-toe");
-  assert.doesNotThrow(() => win.leaveOnlineGame());
-});
-
-test("renderGameFromState usa el render del juego activo", async () => {
-  const rendered = [];
-  const { mp } = makeMultiplayer({ joinGame: async () => ({ gameType: "connect-four" }) });
-  const { win } = load({
-    multiplayer: mp,
-    windowExtras: { renderConnectFour: (s) => rendered.push(s) },
-  });
-  win.renderGameFromState({ a: 1 }); // sin tipo de juego todavía
-  await win.joinOnlineGame("g1");
-  win.renderGameFromState({ b: 2 });
-  assert.deepStrictEqual(rendered, [{ cells: [] }, { b: 2 }]);
-});
-
-test("showOnlineGameUI tolera páginas sin panel", () => {
+test("initOnline no hace nada sin panel, sin juego online o sin dependencias", () => {
   const { mp } = makeMultiplayer();
-  const { win } = load({ multiplayer: mp, ids: [] });
-  assert.doesNotThrow(() => win.showOnlineGameUI());
+  assert.strictEqual(load({ mp, ids: [] }).controller, null);
+  assert.strictEqual(load({ mp, game: "chess" }).controller, null);
+  assert.strictEqual(load({ mp: undefined }).controller, null);
+});
 
-  const loaded = load({ multiplayer: mp, ids: ["online-game-code"] });
-  loaded.win.showOnlineGameUI();
-  assert.strictEqual(loaded.elements["online-game-code"].textContent, "-");
+test("espera a DOMContentLoaded si el documento aún carga", () => {
+  const { mp } = makeMultiplayer();
+  const { domListeners } = load({ mp, readyState: "loading" });
+  assert.strictEqual(global.window.onlineGame, undefined);
+  domListeners.DOMContentLoaded();
+  assert.ok(global.window.onlineGame);
+});
+
+test("el botón Jugar online abre y cierra el panel", () => {
+  const { elements } = load({ mp: makeMultiplayer().mp });
+  elements["online-panel"].hidden = true;
+  elements["online-toggle"].fire("click");
+  assert.strictEqual(elements["online-panel"].hidden, false);
+  assert.strictEqual(elements["online-toggle"].getAttribute("aria-expanded"), "true");
+  elements["online-toggle"].fire("click");
+  assert.strictEqual(elements["online-panel"].hidden, true);
+});
+
+test("crear partida muestra el código, pinta el tablero y carga el chat", async () => {
+  const { mp, calls } = makeMultiplayer();
+  const { elements, board, controller } = load({ mp });
+  elements["online-create"].fire("click");
+  await flush();
+  await flush();
+
+  assert.deepStrictEqual(calls.createGame, [["TIC_TAC_TOE"]]);
+  assert.strictEqual(calls.subscribe[0][0], GAME_ID);
+  assert.strictEqual(controller.session.gameId, GAME_ID);
+  assert.strictEqual(elements["online-game-code"].textContent, GAME_ID);
+  assert.strictEqual(elements["online-lobby"].hidden, true);
+  assert.strictEqual(elements["online-game"].hidden, false);
+  assert.strictEqual(elements.reset.disabled, true);
+  assert.strictEqual(elements["online-players"].textContent, "ana contra bob");
+
+  const last = board.renders.at(-1);
+  assert.strictEqual(last.type, "tic");
+  assert.strictEqual(last.options.canPlay, true);
+  assert.strictEqual(last.options.statusText, "Tu turno (juegas con X)");
+
+  const messages = elements["online-messages"].children;
+  assert.strictEqual(messages.length, 2);
+  assert.strictEqual(messages[0].className, "chat-message is-mine");
+  assert.strictEqual(messages[1].children[2].textContent, "<b>ey</b>");
+  assert.strictEqual(elements["online-messages"].scrollTop, 120);
+});
+
+test("Conecta 4 crea partidas CONNECT_FOUR y usa su render", async () => {
+  const { mp, calls } = makeMultiplayer();
+  const { board, controller } = load({ mp, game: "connect-four" });
+  await controller.create();
+  assert.deepStrictEqual(calls.createGame, [["CONNECT_FOUR"]]);
+  assert.strictEqual(board.renders.at(-1).type, "c4");
+});
+
+test("los errores se muestran en el panel", async () => {
+  const { mp } = makeMultiplayer({ createGame: async () => Promise.reject(new Error("Debes iniciar sesión")) });
+  const { elements, controller } = load({ mp });
+  await controller.create();
+  assert.strictEqual(elements["online-error"].textContent, "Debes iniciar sesión");
+  assert.strictEqual(elements["online-error"].hidden, false);
+  assert.strictEqual(controller.session.gameId, null);
+});
+
+test("unirse con código vacío pide el código", async () => {
+  const { mp, calls } = makeMultiplayer();
+  const { elements } = load({ mp });
+  elements["online-game-id"].value = "   ";
+  assert.strictEqual(elements["online-join-form"].fire("submit"), true);
+  await flush();
+  assert.match(elements["online-error"].textContent, /Escribe el código/);
+  assert.strictEqual(calls.joinGame, undefined);
+});
+
+test("unirse a una partida ajena llama a join y avisa al rival", async () => {
+  let first = true;
+  const { mp, calls, subscription } = makeMultiplayer({
+    getGame: async () => {
+      if (first) {
+        first = false;
+        throw new Error("No tienes permiso");
+      }
+      return playingGame({ myIndex: 1, isMyTurn: false });
+    },
+  });
+  const { controller, board } = load({ mp });
+  await controller.join(`  ${GAME_ID}  `);
+  assert.deepStrictEqual(calls.joinGame, [[GAME_ID]]);
+  assert.deepStrictEqual(subscription.notified, ["game"]);
+  assert.strictEqual(board.renders.at(-1).options.canPlay, false);
+});
+
+test("unirse a una partida propia la retoma sin volver a unirse", async () => {
+  const { mp, calls, subscription } = makeMultiplayer();
+  const { controller } = load({ mp });
+  await controller.join(GAME_ID);
+  assert.strictEqual(calls.joinGame, undefined);
+  assert.deepStrictEqual(subscription.notified, []);
+  assert.strictEqual(controller.session.gameId, GAME_ID);
+});
+
+test("si join falla se muestra el error", async () => {
+  const { mp } = makeMultiplayer({
+    getGame: async () => Promise.reject(new Error("403")),
+    joinGame: async () => Promise.reject(new Error("La partida ya tiene jugador 2")),
+  });
+  const { controller, elements } = load({ mp });
+  await controller.join(GAME_ID);
+  assert.strictEqual(elements["online-error"].textContent, "La partida ya tiene jugador 2");
+});
+
+test("jugar envía la posición al servidor, refresca y avisa", async () => {
+  const { mp, calls, subscription } = makeMultiplayer();
+  const { controller, board } = load({ mp });
+  await controller.create();
+  board.renders.at(-1).options.onMove(4);
+  await flush();
+  await flush();
+  assert.deepStrictEqual(calls.submitMove, [[GAME_ID, 4]]);
+  assert.deepStrictEqual(subscription.notified, ["game"]);
+  assert.strictEqual(calls.getGame.length, 2);
+  assert.strictEqual(controller.session.busy, false);
+});
+
+test("no se juega fuera de turno ni con una jugada en curso", async () => {
+  const { mp, calls } = makeMultiplayer({ getGame: async () => playingGame({ isMyTurn: false }) });
+  const { controller } = load({ mp });
+  await controller.play(0); // sin partida
+  await controller.create();
+  await controller.play(0);
+  controller.session.game.isMyTurn = true;
+  controller.session.busy = true;
+  await controller.play(0);
+  assert.strictEqual(calls.submitMove, undefined);
+});
+
+test("una jugada rechazada muestra el motivo", async () => {
+  const { mp, subscription } = makeMultiplayer({
+    submitMove: async () => Promise.reject(new Error("Esa casilla ya está ocupada")),
+  });
+  const { controller, elements } = load({ mp });
+  await controller.create();
+  await controller.play(0);
+  assert.strictEqual(elements["online-error"].textContent, "Esa casilla ya está ocupada");
+  assert.deepStrictEqual(subscription.notified, []);
+});
+
+test("los avisos del rival recargan el tablero o el chat", async () => {
+  const { mp, calls, subscription } = makeMultiplayer();
+  const { controller } = load({ mp });
+  await controller.create();
+  subscription.onChange("game");
+  subscription.onChange("chat");
+  await flush();
+  assert.strictEqual(calls.getGame.length, 2);
+  assert.strictEqual(calls.getMessages.length, 2);
+});
+
+test("refresh y loadChat no hacen nada sin partida y muestran errores", async () => {
+  const { mp, calls } = makeMultiplayer({
+    getGame: async () => Promise.reject(new Error("sin red")),
+    getMessages: async () => Promise.reject(new Error("chat caído")),
+  });
+  const { controller, elements } = load({ mp });
+  await controller.refresh();
+  await controller.loadChat();
+  assert.strictEqual(calls.getGame, undefined);
+  controller.session.gameId = GAME_ID;
+  await controller.refresh();
+  assert.strictEqual(elements["online-error"].textContent, "sin red");
+  await controller.loadChat();
+  assert.strictEqual(elements["online-error"].textContent, "chat caído");
+});
+
+test("el chat envía el texto recortado, limpia el input y avisa", async () => {
+  const { mp, calls, subscription } = makeMultiplayer();
+  const { controller, elements } = load({ mp });
+  elements["online-message-input"].value = "  hola  ";
+  await controller.sendChat(); // sin partida: no envía
+  assert.strictEqual(calls.sendMessage, undefined);
+
+  await controller.create();
+  assert.strictEqual(elements["online-chat-form"].fire("submit"), true);
+  await flush();
+  await flush();
+  assert.deepStrictEqual(calls.sendMessage, [[GAME_ID, "hola"]]);
+  assert.strictEqual(elements["online-message-input"].value, "");
+  assert.deepStrictEqual(subscription.notified, ["chat"]);
+
+  elements["online-message-input"].value = "   ";
+  await controller.sendChat();
+  assert.strictEqual(calls.sendMessage.length, 1);
+});
+
+test("si el mensaje falla se conserva el texto y se avisa del error", async () => {
+  const { mp } = makeMultiplayer({ sendMessage: async () => Promise.reject(new Error("Mensaje demasiado largo")) });
+  const { controller, elements } = load({ mp });
+  await controller.create();
+  elements["online-message-input"].value = "hola";
+  await controller.sendChat();
+  assert.strictEqual(elements["online-message-input"].value, "hola");
+  assert.strictEqual(elements["online-error"].textContent, "Mensaje demasiado largo");
+});
+
+test("copiar el código usa el portapapeles", async () => {
+  const copied = [];
+  global.navigator = { clipboard: { writeText: async (text) => copied.push(text) } };
+  const { mp } = makeMultiplayer();
+  const { controller, elements } = load({ mp });
+  await controller.create();
+  elements["online-copy"].fire("click");
+  await flush();
+  assert.deepStrictEqual(copied, [GAME_ID]);
+  assert.strictEqual(elements["online-copy"].textContent, "¡Copiado!");
+
+  global.navigator = {};
+  await controller.copyCode();
+  assert.strictEqual(elements["online-copy"].textContent, "Cópialo a mano");
+});
+
+test("salir abandona la partida en curso y vuelve al juego local", async () => {
+  const { mp, calls, subscription } = makeMultiplayer();
+  const { controller, elements, board } = load({ mp });
+  await controller.leave(); // sin partida: no hace nada
+  assert.strictEqual(calls.resignGame, undefined);
+
+  await controller.create();
+  elements["online-leave"].fire("click");
+  await flush();
+  await flush();
+  assert.deepStrictEqual(calls.resignGame, [[GAME_ID]]);
+  assert.deepStrictEqual(subscription.notified, ["game"]);
+  assert.strictEqual(subscription.stopped, 1);
+  assert.strictEqual(controller.session.gameId, null);
+  assert.strictEqual(elements["online-lobby"].hidden, false);
+  assert.strictEqual(elements["online-game"].hidden, true);
+  assert.strictEqual(elements.reset.disabled, false);
+  assert.deepStrictEqual(elements["online-messages"].children, []);
+  assert.strictEqual(board.resets(), 1);
+});
+
+test("salir de una partida terminada no la abandona; un fallo al abandonar no bloquea", async () => {
+  const finished = makeMultiplayer({ getGame: async () => playingGame({ status: "FINISHED" }) });
+  const loadedA = load({ mp: finished.mp });
+  await loadedA.controller.create();
+  await loadedA.controller.leave();
+  assert.strictEqual(finished.calls.resignGame, undefined);
+
+  const failing = makeMultiplayer({ resignGame: async () => Promise.reject(new Error("caído")) });
+  const loadedB = load({ mp: failing.mp });
+  await loadedB.controller.create();
+  await loadedB.controller.leave();
+  assert.strictEqual(loadedB.controller.session.gameId, null);
+  assert.strictEqual(failing.subscription.stopped, 1);
+});
+
+test("funciona sin usuario guardado ni elementos opcionales", async () => {
+  const { mp } = makeMultiplayer();
+  const optional = new Set(["online-toggle", "online-error", "reset"]);
+  const { controller } = load({ mp, user: undefined, ids: IDS.filter((id) => !optional.has(id)) });
+  await controller.create();
+  await controller.leave();
+  assert.strictEqual(controller.session.gameId, null);
 });

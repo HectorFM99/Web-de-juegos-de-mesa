@@ -7,28 +7,39 @@
 - **Ajedrez:** Partida local para dos personas con representación de piezas y lógica de movimientos.
 - **Damas:** Partida local para dos personas con mecánicas de salto, captura y coronación.
 - **Solitario (Klondike):** Juego de cartas clásico para una persona con gestión de baraja y fundaciones.
-- **Tres en Raya:** Partida clásica de estrategia rápida para dos personas.
-- **Conecta 4:** Duelo de fichas en vertical para conectar cuatro en línea.
+- **Tres en Raya:** Partida clásica de estrategia rápida para dos personas, en local u **online**.
+- **Conecta 4:** Duelo de fichas en vertical para conectar cuatro en línea, en local u **online**.
 - **Memoria:** Reto de concentración para encontrar las 8 parejas ocultas.
+
+## 🌐 Multijugador online
+
+Tres en Raya y Conecta 4 tienen un panel **Jugar online**: una persona crea la partida y comparte el código, y la otra se une con él. Incluye chat.
+
+- El **backend** valida cada jugada (turno, casilla, victoria y empate); el navegador solo envía la casilla o la columna.
+- **Supabase Realtime** (Broadcast) avisa al rival al instante. Si no está disponible, el cliente consulta al backend cada 3 s.
+
+Setup y pruebas: [MULTIPLAYER_SETUP.md](MULTIPLAYER_SETUP.md).
 
 ## 📁 Estructura del Proyecto
 
 ```text
 .
 ├── index.html                 # Página principal y catálogo de juegos
-├── html/                      # Vistas individuales para cada juego
-├── css/
-│   ├── style.css              # Estilos del catálogo y página principal
-│   ├── game.css               # Estilos y diseño de tableros y partidas
-│   └── theme.css              # Gestión de temas (claro/oscuro)
+├── html/                      # Una página por juego, login (auth) y panel de administración
+├── css/                       # Tokens de diseño, estilos base, catálogo, juegos y tema oscuro
 ├── js/
-│   ├── script.js              # Lógica de búsqueda y filtrado de juegos
-│   ├── game.js                # Lógica interactiva de las partidas
-│   ├── theme.js               # Control de preferencias de tema
-│   └── contador.js            # Utilidades de conteo
-├── Dockerfile                 # Configuración de Nginx para producción
-├── compose.yaml               # Orquestación y límites de recursos
-└── sonar-project.properties   # Configuración de análisis estático SonarCloud
+│   ├── config.js              # URL de la API según el entorno (local o Render)
+│   ├── script.js              # Búsqueda y filtrado de juegos
+│   ├── game.js                # Lógica de las partidas locales y render del tablero online
+│   ├── multiplayer.js         # Cliente de la API de partidas + Supabase Realtime
+│   ├── game-online.js         # Panel online: lobby, turnos y chat
+│   ├── auth.js / auth-guard.js# Login, registro y protección de páginas
+│   └── admin.js, theme.js     # Panel de administración y modo oscuro
+├── tests/                     # Tests del frontend (node:test + c8)
+├── backend/                   # API NestJS + Prisma (auth, admin, partidas, multijugador)
+├── Dockerfile, nginx.conf     # Frontend servido con Nginx y cabeceras de seguridad (CSP)
+├── compose.yaml               # Frontend, backend y PostgreSQL
+└── sonar-project.properties   # Análisis estático en SonarCloud
 ```
 
 ## 🐳 Uso de Docker y Arquitectura en el Proyecto
@@ -52,4 +63,5 @@ En este proyecto, **Docker Compose** orquesta tres servicios principales:
 ## 🛠️ Desarrollo
 
 - **Linters:** Validación estricta de HTML (`HTMLHint`) y JavaScript (`ESLint`) ejecutados localmente y en CI (`npm run lint`).
+- **Tests:** `npm test` (frontend) y `cd backend && npm test` (backend).
 - **Integración Continua:** GitHub Actions automatiza la verificación de linters, pruebas, compilación de contenedores y validación de calidad.
