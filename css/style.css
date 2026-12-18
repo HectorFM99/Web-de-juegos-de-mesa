@@ -47,8 +47,11 @@ a {
   line-height:1
 }
 .brand-mark {
-  color:var(--rust);
-  font:24px var(--sans)
+  display:block;
+  flex-shrink:0;
+  width:28px;
+  height:28px;
+  object-fit:contain
 }
 .brand small {
   display:block;
@@ -807,7 +810,8 @@ footer {
   font-size:16px
 }
 .footer-brand .brand-mark {
-  font-size:20px
+  width:24px;
+  height:24px
 }
 @media(max-width:850px) {
   .topbar {

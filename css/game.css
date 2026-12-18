@@ -57,8 +57,11 @@ button:focus-visible {
   font: 600 18px/1 var(--serif);
 }
 .brand-mark {
-  color: var(--rust);
-  font: 24px var(--sans);
+  display: block;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
 }
 .brand small {
   display: block;
