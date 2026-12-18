@@ -9,6 +9,7 @@ COPY --chown=root:root index.html /usr/share/nginx/html/
 COPY --chown=root:root html /usr/share/nginx/html/html
 COPY --chown=root:root css /usr/share/nginx/html/css
 COPY --chown=root:root js /usr/share/nginx/html/js
+COPY --chown=root:root assets /usr/share/nginx/html/assets
 
 # Comprueba la sintaxis de la configuración al construir la imagen.
 RUN chmod -R a-w /usr/share/nginx/html && nginx -t
