@@ -11,6 +11,10 @@
 - **Conecta 4:** Duelo de fichas en vertical para conectar cuatro en línea, en local u **online**.
 - **Memoria:** Reto de concentración para encontrar las 8 parejas ocultas.
 
+## 🎉 Sensación de juego
+
+Al terminar una partida aparece una ventana con el resultado: **lluvia de confeti y fanfarria** para quien gana, una animación más sobria para quien pierde y otra neutra para el empate. Las fichas se animan al jugar (las de Conecta 4 caen, las X/O aparecen con un "pop") y se resalta la línea ganadora. Los sonidos se generan en el navegador (sin archivos de audio) y se pueden silenciar con el botón 🔊 de cada juego. Con "reducir movimiento" activado en el sistema no hay confeti ni animaciones. Todo está en `js/game-feel.js`.
+
 ## 🌐 Multijugador online
 
 Tres en Raya, Conecta 4, Damas y Ajedrez tienen un panel **Jugar online**: **Buscar rival** te empareja con alguien que esté buscando partida, o puedes crear una partida y compartir su código. Incluye chat.
