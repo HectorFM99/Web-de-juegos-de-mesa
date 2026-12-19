@@ -160,3 +160,76 @@ test("renderCheckersOnline gira el tablero para negras y bloquea turnos ajenos",
   assert.deepStrictEqual(moves, []);
   renderCheckersOnline(null);
 });
+
+// --- Ajedrez online ---
+
+const { renderChessOnline } = game;
+const sq = (name) => (8 - Number(name[1])) * 8 + (name.charCodeAt(0) - 97);
+
+function chessState(pieces, extra = {}) {
+  const cells = new Array(64).fill("");
+  for (const [square, piece] of Object.entries(pieces)) cells[sq(square)] = piece;
+  return { cells, turn: "white", done: false, winner: null, check: false, reason: null, lastMove: null, legalMoves: [], ...extra };
+}
+
+test("window.sobremesaBoard expone renderChessOnline", () => {
+  assert.strictEqual(global.window.sobremesaBoard.renderChessOnline, renderChessOnline);
+});
+
+test("renderChessOnline marca las jugadas que envía el servidor y manda origen y destino", () => {
+  const moves = [];
+  const state = chessState(
+    { e1: "K", e2: "P", e8: "k" },
+    { legalMoves: [{ from: sq("e2"), to: sq("e3") }, { from: sq("e2"), to: sq("e4") }], lastMove: { from: sq("e7"), to: sq("e8") } },
+  );
+  const opts = { canPlay: true, onMove: (...args) => moves.push(args), statusText: "Tu turno", myPiece: "white" };
+  renderChessOnline(state, opts);
+  assert.strictEqual(dom.board.children.length, 64);
+  assert.strictEqual(dom.board.children[sq("e1")].children[0].textContent, "♔");
+  assert.strictEqual(dom.board.children[sq("e1")].getAttribute("aria-label"), "e1");
+  assert.ok(dom.board.children[sq("e8")].className.includes("last-move"));
+  assert.strictEqual(dom.status.textContent, "Tu turno");
+
+  dom.board.children[sq("e1")].click(); // el rey no tiene jugadas en la lista: no se selecciona
+  assert.ok(!dom.board.children[sq("e1")].className.includes("selected"));
+  dom.board.children[sq("e2")].click();
+  assert.ok(dom.board.children[sq("e2")].className.includes("selected"));
+  assert.ok(dom.board.children[sq("e4")].className.includes("possible"));
+  dom.board.children[sq("e4")].click();
+  assert.deepStrictEqual(moves, [[sq("e4"), sq("e2")]]);
+});
+
+test("renderChessOnline pide la pieza al coronar", () => {
+  const moves = [];
+  const state = chessState({ a7: "P", e1: "K", h8: "k" }, { legalMoves: [{ from: sq("a7"), to: sq("a8") }] });
+  renderChessOnline(state, { canPlay: true, onMove: (...args) => moves.push(args), statusText: "Tu turno", myPiece: "white" });
+  dom.board.children[sq("a7")].click();
+  dom.board.children[sq("a8")].click();
+  assert.deepStrictEqual(moves, [], "todavía no se ha elegido pieza");
+  const choices = dom.status.children.filter((child) => child.className === "promotion-choice");
+  assert.deepStrictEqual(choices.map((c) => c.textContent), ["♕", "♖", "♗", "♘"]);
+  choices[1].click();
+  assert.deepStrictEqual(moves, [[sq("a8"), sq("a7"), "r"]]);
+});
+
+test("renderChessOnline avisa del jaque, del final y gira el tablero para negras", () => {
+  const moves = [];
+  renderChessOnline(chessState({ e1: "K", e8: "k", e2: "q" }, { check: true }), {
+    canPlay: true,
+    onMove: () => moves.push(1),
+    statusText: "Tu turno",
+    myPiece: "white",
+  });
+  assert.strictEqual(dom.status.textContent, "Tu turno · ¡Jaque!");
+  assert.ok(dom.board.children[sq("e1")].className.includes("in-check"));
+
+  const mate = chessState({ e1: "K", e8: "k", e2: "q" }, { turn: "black", done: true, winner: "black", check: true, reason: "checkmate" });
+  renderChessOnline(mate, { canPlay: false, onMove: () => moves.push(1), statusText: "Has perdido.", myPiece: "black" });
+  assert.strictEqual(dom.status.textContent, "Has perdido. (jaque mate)");
+  assert.strictEqual(dom.board.children[0].getAttribute("aria-label"), "h1", "negras ven su lado abajo");
+  assert.ok(dom.board.children[63 - sq("e1")].className.includes("in-check"), "el rey blanco está en mate");
+  assert.ok(dom.board.children.every((cell) => cell.disabled));
+  dom.board.children[0].click();
+  assert.deepStrictEqual(moves, []);
+  renderChessOnline(null);
+});

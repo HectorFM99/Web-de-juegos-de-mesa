@@ -4,7 +4,7 @@
 
 ## 🎲 Juegos Disponibles
 
-- **Ajedrez:** Partida local para dos personas con representación de piezas y lógica de movimientos.
+- **Ajedrez:** Partida para dos personas con reglas completas (jaque, jaque mate, ahogado, enroque, captura al paso y coronación a elección), en local u **online**.
 - **Damas:** Partida para dos personas con mecánicas de salto, captura y coronación, en local u **online**.
 - **Solitario (Klondike):** Juego de cartas clásico para una persona con gestión de baraja y fundaciones.
 - **Tres en Raya:** Partida clásica de estrategia rápida para dos personas, en local u **online**.
@@ -13,11 +13,11 @@
 
 ## 🌐 Multijugador online
 
-Tres en Raya, Conecta 4 y Damas tienen un panel **Jugar online**: **Buscar rival** te empareja con alguien que esté buscando partida, o puedes crear una partida y compartir su código. Incluye chat.
+Tres en Raya, Conecta 4, Damas y Ajedrez tienen un panel **Jugar online**: **Buscar rival** te empareja con alguien que esté buscando partida, o puedes crear una partida y compartir su código. Incluye chat.
 
 Desde el icono de usuario de la cabecera se abre **Mi perfil**, con tu foto y tus victorias, derrotas y empates en cada juego online.
 
-- El **backend** valida cada jugada (turno, casilla, victoria y empate); el navegador solo envía la casilla, la columna o, en damas, la casilla de origen y la de destino.
+- El **backend** valida cada jugada (turno, casilla, victoria y empate); el navegador solo envía la casilla, la columna o, en damas y ajedrez, la casilla de origen y la de destino (y la pieza de coronación en ajedrez).
 - **Supabase Realtime** (Broadcast) avisa al rival al instante. Si no está disponible, el cliente consulta al backend cada 3 s.
 
 Setup y pruebas: [MULTIPLAYER_SETUP.md](MULTIPLAYER_SETUP.md).

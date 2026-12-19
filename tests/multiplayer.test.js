@@ -147,6 +147,8 @@ test("cada operación llama a su endpoint", async () => {
   const { mp, fetchCalls } = load();
   await mp.joinGame(GAME_ID);
   await mp.submitMove(GAME_ID, 4);
+  await mp.submitMove(GAME_ID, 33, 40);
+  await mp.submitMove(GAME_ID, 0, 8, "n");
   await mp.resignGame(GAME_ID);
   await mp.sendMessage(GAME_ID, "hola");
   await mp.getMessages(GAME_ID);
@@ -159,6 +161,8 @@ test("cada operación llama a su endpoint", async () => {
     [
       ["POST", `/games/${GAME_ID}/join`, undefined],
       ["POST", "/games/move", JSON.stringify({ gameId: GAME_ID, position: 4 })],
+      ["POST", "/games/move", JSON.stringify({ gameId: GAME_ID, position: 33, from: 40 })],
+      ["POST", "/games/move", JSON.stringify({ gameId: GAME_ID, position: 0, from: 8, promotion: "n" })],
       ["PATCH", `/games/${GAME_ID}/resign`, undefined],
       ["POST", `/games/${GAME_ID}/messages`, JSON.stringify({ message: "hola" })],
       ["GET", `/games/${GAME_ID}/messages`, undefined],

@@ -93,32 +93,124 @@ test("chess: a pawn captures an enemy piece diagonally and vacates its origin", 
   assert.strictEqual(glyphAt(36), "");
 });
 
-test("chess: capturing the enemy king ends the game for the capturing side", () => {
-  game.startChess();
-  click(52); click(36); // 1. e4
-  click(13); click(29); // 1... f5
-  click(59); click(31); // 2. Qh5
-  click(8); click(16); // 2... a6
-  click(31); click(4); // 3. Qxe8
+/** Casilla en notación algebraica ('e2') → índice 0-63. */
+const sq = (name) => (8 - Number(name[1])) * 8 + (name.charCodeAt(0) - 97);
 
-  assert.strictEqual(dom.status.textContent, "¡Ganan blancas!");
+/** Juega 'e2e4' (origen y destino) con dos clics. */
+function move(coords) {
+  click(sq(coords.slice(0, 2)));
+  click(sq(coords.slice(2, 4)));
+}
+
+/** Coloca solo las piezas indicadas ({ e1: "K" }) y deja el turno a `turn`. */
+function setPosition(pieces, turn = "white", castling = { K: false, Q: false, k: false, q: false }) {
+  game.startChess();
+  const s = game.getState();
+  s.cells = new Array(64).fill("");
+  for (const [square, piece] of Object.entries(pieces)) s.cells[sq(square)] = piece;
+  Object.assign(s, { turn, castling, enPassant: null, halfmove: 0, lastMove: null, check: false });
+  return s;
+}
+
+test("chess: the fool's mate ends the game with checkmate for black", () => {
+  game.startChess();
+  move("f2f3");
+  move("e7e5");
+  move("g2g4");
+  move("d8h4");
+
+  assert.strictEqual(dom.status.textContent, "¡Jaque mate! Ganan negras");
+  assert.strictEqual(game.getState().done, true);
+  assert.ok(dom.board.children[sq("e1")].className.includes("in-check"));
 });
 
 test("chess: no moves are accepted once the game has ended", () => {
   game.startChess();
-  click(52); click(36);
-  click(13); click(29);
-  click(59); click(31);
-  click(8); click(16);
-  click(31); click(4);
+  move("f2f3");
+  move("e7e5");
+  move("g2g4");
+  move("d8h4");
 
-  // It is black's turn now, so h7 is the piece that could move if the game were still running.
-  click(15); // h7
-  click(23); // h6
+  move("a2a3");
 
-  assert.strictEqual(glyphAt(15), "♟", "h7 pawn did not move");
-  assert.strictEqual(glyphAt(23), "", "h6 stayed empty");
-  assert.strictEqual(dom.status.textContent, "¡Ganan blancas!");
+  assert.strictEqual(glyphAt(sq("a2")), "♙", "a2 pawn did not move");
+  assert.strictEqual(dom.status.textContent, "¡Jaque mate! Ganan negras");
+});
+
+test("chess: a check is announced and only moves that escape it are allowed", () => {
+  game.startChess();
+  move("e2e4");
+  move("f7f6");
+  move("d1h5");
+
+  assert.strictEqual(dom.status.textContent, "Turno de negras · ¡Jaque!");
+  assert.deepStrictEqual(sorted(game.chessMoves(sq("a7"))), [], "a pawn move does not stop the check");
+  assert.deepStrictEqual(sorted(game.chessMoves(sq("g7"))), [sq("g6")], "only g6 blocks it");
+});
+
+test("chess: a pinned piece cannot move", () => {
+  setPosition({ e1: "K", e2: "B", e8: "r", a8: "k" });
+  assert.deepStrictEqual(game.chessMoves(sq("e2")), []);
+});
+
+test("chess: castling moves the rook too and is lost after moving the king", () => {
+  setPosition({ e1: "K", h1: "R", a1: "R", e8: "k" }, "white", { K: true, Q: true, k: false, q: false });
+  assert.ok(game.chessMoves(sq("e1")).includes(sq("g1")));
+  assert.ok(game.chessMoves(sq("e1")).includes(sq("c1")));
+  move("e1g1");
+  assert.strictEqual(glyphAt(sq("g1")), "♔");
+  assert.strictEqual(glyphAt(sq("f1")), "♖");
+  assert.strictEqual(glyphAt(sq("h1")), "");
+
+  setPosition({ e1: "K", h1: "R", e8: "k", f8: "r" }, "white", { K: true, Q: false, k: false, q: false });
+  assert.ok(!game.chessMoves(sq("e1")).includes(sq("g1")), "f1 is attacked");
+});
+
+test("chess: en passant is only possible right after the double step", () => {
+  game.startChess();
+  move("e2e4");
+  move("a7a6");
+  move("e4e5");
+  move("d7d5");
+  assert.ok(game.chessMoves(sq("e5")).includes(sq("d6")));
+  move("e5d6");
+  assert.strictEqual(glyphAt(sq("d6")), "♙");
+  assert.strictEqual(glyphAt(sq("d5")), "", "the captured pawn disappears");
+});
+
+test("chess: promotion asks for the piece and a board click cancels it", () => {
+  setPosition({ a7: "P", e1: "K", h8: "k", h7: "p" });
+  move("a7a8");
+  const buttons = dom.status.children.filter((child) => child.className === "promotion-choice");
+  assert.deepStrictEqual(buttons.map((b) => b.textContent), ["♕", "♖", "♗", "♘"]);
+  assert.strictEqual(glyphAt(sq("a7")), "♙", "nothing moves until a piece is chosen");
+  buttons[3].click();
+  assert.strictEqual(glyphAt(sq("a8")), "♘");
+  assert.strictEqual(dom.status.textContent, "Turno de negras");
+
+  setPosition({ a7: "P", e1: "K", h8: "k", h7: "p" });
+  move("a7a8");
+  click(sq("e4")); // cancela
+  assert.strictEqual(game.getState().pendingPromotion, null);
+  assert.strictEqual(glyphAt(sq("a7")), "♙");
+  assert.strictEqual(dom.status.textContent, "Turno de blancas");
+  const stale = dom.status.children.find((child) => child.className === "promotion-choice");
+  assert.strictEqual(stale, undefined, "the picker is gone");
+});
+
+test("chess: stalemate, insufficient material and the fifty-move rule are draws", () => {
+  setPosition({ h8: "k", f7: "K", g5: "Q" });
+  move("g5g6");
+  assert.strictEqual(dom.status.textContent, "Tablas: rey ahogado");
+
+  setPosition({ e1: "K", d2: "n", e8: "k" });
+  move("e1d2");
+  assert.strictEqual(dom.status.textContent, "Tablas: material insuficiente");
+
+  const s = setPosition({ a1: "R", e1: "K", e8: "k", h8: "r" });
+  s.halfmove = 99;
+  move("a1a2");
+  assert.strictEqual(dom.status.textContent, "Tablas: regla de los 50 movimientos");
 });
 
 test("chess: clicking an enemy piece on your turn does not change the turn", () => {

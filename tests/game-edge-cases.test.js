@@ -97,17 +97,20 @@ test("damas: no se puede jugar cuando la partida ha terminado", () => {
 
 // --- Ajedrez ---------------------------------------------------------------
 
-test("ajedrez: ganan negras al capturar el rey blanco", () => {
+test("ajedrez: ganan negras con un mate del pasillo", () => {
   const { dom, game, state } = loadGame("chess");
   const s = state();
   s.cells = new Array(64).fill("");
-  s.cells[0] = "r";
-  s.cells[8] = "K";
+  s.cells[0] = "r"; // a8
+  s.cells[4] = "k"; // e8
+  s.cells[63] = "K"; // h1
+  s.cells[54] = "P"; // g2
+  s.cells[55] = "P"; // h2
   s.turn = "black";
   s.selected = 0;
-  game.applyChessMove(8);
+  game.applyChessMove(56); // a1
   assert.strictEqual(s.done, true);
-  assert.strictEqual(dom.status.textContent, "¡Ganan negras!");
+  assert.strictEqual(dom.status.textContent, "¡Jaque mate! Ganan negras");
 });
 
 test("ajedrez: un peón negro que llega a la última fila corona en dama negra", () => {
