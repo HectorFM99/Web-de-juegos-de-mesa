@@ -26,7 +26,7 @@ function play<T>(type: 'TIC_TAC_TOE' | 'CONNECT_FOUR', positions: number[]): T {
 test('isOnlineGameType solo acepta juegos con modo online', () => {
   assert.strictEqual(isOnlineGameType('TIC_TAC_TOE'), true);
   assert.strictEqual(isOnlineGameType('CONNECT_FOUR'), true);
-  assert.strictEqual(isOnlineGameType('CHESS'), false);
+  assert.strictEqual(isOnlineGameType('MEMORY'), false);
 });
 
 test('initialBoard crea tableros vacíos', () => {

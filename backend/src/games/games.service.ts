@@ -236,7 +236,7 @@ export class GamesService {
       throw new BadRequestException('Este juego no tiene modo online');
     }
 
-    const board = applyMove(game.gameType, game.boardState as unknown as OnlineBoard, dto.position, myIndex, dto.from);
+    const board = applyMove(game.gameType, game.boardState as unknown as OnlineBoard, dto.position, myIndex, dto.from, dto.promotion);
     // Normalmente pasa al rival, pero en damas una captura en cadena mantiene el turno.
     const nextTurn = board.done ? myIndex : turnIndex(game.gameType, board);
 

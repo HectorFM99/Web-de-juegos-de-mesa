@@ -47,12 +47,16 @@ const findMatch = (gameType, waitingGameId) =>
     method: 'POST',
     body: waitingGameId ? { gameType, waitingGameId } : { gameType },
   });
-/** `from` (casilla de origen) solo se envía en los juegos que mueven fichas, como las damas. */
-const submitMove = (gameId, position, from) =>
-  apiRequest('/games/move', {
-    method: 'POST',
-    body: from === undefined ? { gameId, position } : { gameId, position, from },
-  });
+/**
+ * `from` (casilla de origen) solo se envía en los juegos que mueven fichas (damas y
+ * ajedrez) y `promotion` (q, r, b o n) cuando un peón corona en ajedrez.
+ */
+const submitMove = (gameId, position, from, promotion) => {
+  const body = { gameId, position };
+  if (from !== undefined) body.from = from;
+  if (promotion !== undefined) body.promotion = promotion;
+  return apiRequest('/games/move', { method: 'POST', body });
+};
 const resignGame = (gameId) => apiRequest(`/games/${id(gameId)}/resign`, { method: 'PATCH' });
 const sendMessage = (gameId, message) =>
   apiRequest(`/games/${id(gameId)}/messages`, { method: 'POST', body: { message } });

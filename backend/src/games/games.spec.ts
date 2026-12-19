@@ -202,7 +202,7 @@ test('submitMove valida estado, jugador, turno y tipo de juego', async () => {
   );
   await assert.rejects(makePrisma().service.submitMove(2, move), /No es tu turno/);
   await assert.rejects(
-    makePrisma(baseGame({ gameType: 'CHESS' })).service.submitMove(1, move),
+    makePrisma(baseGame({ gameType: 'SOLITAIRE' })).service.submitMove(1, move),
     /no tiene modo online/,
   );
   const occupied = baseGame({ boardState: { ...initialBoard('TIC_TAC_TOE'), cells: ['', '', '', '', 'O', '', '', '', ''] } });
@@ -284,6 +284,36 @@ test('submitMove en damas: la captura en cadena mantiene el turno', async () => 
   await assert.rejects(
     makePrisma(game).service.submitMove(1, { gameId: GAME_ID, position: 27 } as SubmitMoveDto),
     /casilla de origen/,
+  );
+});
+
+test('submitMove en ajedrez: valida en el servidor, corona y cierra la partida con mate', async () => {
+  // Blancas: peón en a7 que corona; negras: rey en h8 y peón en h7 para que no sea ahogado.
+  const cells: string[] = new Array(64).fill('');
+  cells[8] = 'P'; // a7
+  cells[63] = 'K'; // h1
+  cells[7] = 'k'; // h8
+  cells[15] = 'p'; // h7
+  cells[14] = 'p'; // g7
+  const board = { ...initialBoard('CHESS'), cells, castling: { K: false, Q: false, k: false, q: false } };
+  const game = baseGame({ gameType: 'CHESS', boardState: board });
+
+  const { service, calls } = makePrisma(game);
+  const res = await service.submitMove(1, { gameId: GAME_ID, position: 0, from: 8, promotion: 'r' } as SubmitMoveDto);
+  const after = res.boardState as { cells: string[]; reason: string; winner: string };
+  assert.strictEqual(after.cells[0], 'R');
+  assert.strictEqual(after.reason, 'checkmate', 'mate del pasillo');
+  assert.strictEqual(res.status, GameStatus.FINISHED);
+  const update = calls.updateMany[0] as { data: { winnerId: number | null } };
+  assert.strictEqual(update.data.winnerId, 1);
+
+  await assert.rejects(
+    makePrisma(game).service.submitMove(1, { gameId: GAME_ID, position: 0 } as SubmitMoveDto),
+    /casilla de origen/,
+  );
+  await assert.rejects(
+    makePrisma(game).service.submitMove(1, { gameId: GAME_ID, position: 16, from: 63 } as SubmitMoveDto),
+    BadRequestException,
   );
 });
 
@@ -440,14 +470,20 @@ test('GamesModule registra controlador y servicio', () => {
 test('los DTO validan la entrada', async () => {
   assert.ok(new JoinGameDto());
   assert.deepStrictEqual(await errorsFor(CreateGameDto, { gameType: 'TIC_TAC_TOE' }), []);
-  assert.deepStrictEqual(await errorsFor(CreateGameDto, { gameType: 'CHESS' }), ['gameType']);
+  assert.deepStrictEqual(await errorsFor(CreateGameDto, { gameType: 'CHESS' }), []);
+  assert.deepStrictEqual(await errorsFor(CreateGameDto, { gameType: 'MEMORY' }), ['gameType']);
 
   assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: GAME_ID, position: 0 }), []);
   assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: 'x', position: -1 }), ['gameId', 'position']);
   assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: GAME_ID, position: 1.5 }), ['position']);
+  assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: GAME_ID, position: 0, from: 8, promotion: 'n' }), []);
+  assert.deepStrictEqual(await errorsFor(SubmitMoveDto, { gameId: GAME_ID, position: 0, from: 64, promotion: 'k' }), [
+    'from',
+    'promotion',
+  ]);
 
   assert.deepStrictEqual(await errorsFor(FindMatchDto, { gameType: 'CONNECT_FOUR' }), []);
-  assert.deepStrictEqual(await errorsFor(FindMatchDto, { gameType: 'CHESS', waitingGameId: 'x' }), [
+  assert.deepStrictEqual(await errorsFor(FindMatchDto, { gameType: 'SOLITAIRE', waitingGameId: 'x' }), [
     'gameType',
     'waitingGameId',
   ]);

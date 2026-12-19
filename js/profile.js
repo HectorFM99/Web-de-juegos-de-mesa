@@ -23,6 +23,7 @@ const STAT_GAMES = [
   { type: 'TIC_TAC_TOE', label: 'Tres en raya' },
   { type: 'CONNECT_FOUR', label: 'Conecta 4' },
   { type: 'CHECKERS', label: 'Damas' },
+  { type: 'CHESS', label: 'Ajedrez' },
 ];
 
 function api() {

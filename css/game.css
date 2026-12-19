@@ -182,6 +182,38 @@ h1 {
 .square.possible {
   box-shadow: inset 0 0 0 5px #d2aa69;
 }
+/* Ajedrez: última jugada y rey en jaque. */
+.square.light.last-move {
+  background: #e6cf8f;
+}
+.square.dark.last-move {
+  background: #a29a5c;
+}
+.square.in-check {
+  background: radial-gradient(circle, #e0563f 0%, #c7794c 45%, transparent 75%);
+}
+.square.dark.in-check {
+  background-color: #778064;
+}
+.square.light.in-check {
+  background-color: #eadcbd;
+}
+/* Selector de coronación (en la barra de estado). */
+.promotion-choice {
+  width: 2.2em;
+  height: 2.2em;
+  margin-left: 0.25em;
+  border: 2px solid #c7794c;
+  border-radius: 6px;
+  background: #f7edda;
+  color: #292b23;
+  font: 1.4em/1 var(--serif);
+  cursor: pointer;
+}
+.promotion-choice:hover,
+.promotion-choice:focus-visible {
+  background: #e6cf8f;
+}
 .chess-piece {
   font: clamp(24px, 6vw, 47px)/1 var(--serif);
   color: #f7edda;
@@ -380,7 +412,7 @@ h1 {
 
 }
 
-/* --- Modo online (Tres en raya, Conecta 4 y Damas) --- */
+/* --- Modo online (Tres en raya, Conecta 4, Damas y Ajedrez) --- */
 .game-layout {
   display: flex;
   flex-wrap: wrap;

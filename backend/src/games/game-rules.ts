@@ -1,13 +1,14 @@
 import { BadRequestException } from '@nestjs/common';
+import { ChessBoard, initialChessBoard, playChessMove, PromotionPiece } from './chess-rules';
 
 /**
  * Reglas de los juegos online. El servidor es la autoridad: el cliente solo
  * envía la casilla (tres en raya), la columna (Conecta 4) o el origen y el
- * destino (damas) y aquí se aplica la jugada, se decide de quién es el turno
+ * destino (damas y ajedrez, que puede llevar la pieza de coronación) y aquí se aplica la jugada, se decide de quién es el turno
  * y se detecta victoria o empate.
  */
 
-export const ONLINE_GAME_TYPES = ['TIC_TAC_TOE', 'CONNECT_FOUR', 'CHECKERS'] as const;
+export const ONLINE_GAME_TYPES = ['TIC_TAC_TOE', 'CONNECT_FOUR', 'CHECKERS', 'CHESS'] as const;
 export type OnlineGameType = (typeof ONLINE_GAME_TYPES)[number];
 
 export interface TicTacToeBoard {
@@ -38,13 +39,16 @@ export interface CheckersBoard {
   chainFrom: number | null;
 }
 
-export type OnlineBoard = TicTacToeBoard | ConnectFourBoard | CheckersBoard;
+export type { ChessBoard } from './chess-rules';
+
+export type OnlineBoard = TicTacToeBoard | ConnectFourBoard | CheckersBoard | ChessBoard;
 
 /** Ficha de cada jugador: índice 0 = jugador 1, índice 1 = jugador 2. */
 export const PIECES: Record<OnlineGameType, [string, string]> = {
   TIC_TAC_TOE: ['X', 'O'],
   CONNECT_FOUR: ['red', 'yellow'],
   CHECKERS: ['red', 'black'],
+  CHESS: ['white', 'black'],
 };
 
 const CHECKERS_SIZE = 8;
@@ -65,6 +69,9 @@ export function isOnlineGameType(type: string): type is OnlineGameType {
 export function initialBoard(type: OnlineGameType): OnlineBoard {
   if (type === 'TIC_TAC_TOE') {
     return { cells: new Array(9).fill(''), turn: 'X', done: false, winner: null };
+  }
+  if (type === 'CHESS') {
+    return initialChessBoard();
   }
   if (type === 'CHECKERS') {
     const cells: Array<CheckerPiece | null> = new Array(CHECKERS_SIZE * CHECKERS_SIZE).fill(null);
@@ -254,7 +261,7 @@ function applyCheckers(board: CheckersBoard, from: number | undefined, to: numbe
 /**
  * Aplica la jugada de `playerIndex` (0 o 1) y devuelve el tablero nuevo.
  * `position` es la casilla o columna de destino; `from`, la casilla de origen
- * (solo damas). El `turn` del tablero devuelto dice quién juega después.
+ * (damas y ajedrez) y `promotion`, la pieza a la que corona un peón (ajedrez). El `turn` del tablero devuelto dice quién juega después.
  * Lanza BadRequestException si la jugada no es válida.
  */
 export function applyMove(
@@ -263,6 +270,7 @@ export function applyMove(
   position: number,
   playerIndex: 0 | 1,
   from?: number,
+  promotion?: PromotionPiece,
 ): OnlineBoard {
   if (board.done) {
     throw new BadRequestException('La partida ya terminó');
@@ -274,7 +282,29 @@ export function applyMove(
   if (type === 'CHECKERS') {
     return applyCheckers(board as CheckersBoard, from, position, piece);
   }
+  if (type === 'CHESS') {
+    return applyChess(board as ChessBoard, from, position, piece, promotion);
+  }
   return applyConnectFour(board as ConnectFourBoard, position, piece);
+}
+
+function applyChess(
+  board: ChessBoard,
+  from: number | undefined,
+  to: number,
+  piece: string,
+  promotion?: PromotionPiece,
+): ChessBoard {
+  if (from === undefined || from === null) {
+    throw new BadRequestException('Indica la casilla de origen');
+  }
+  assertPosition(from, 64);
+  assertPosition(to, 64);
+  try {
+    return playChessMove(board, from, to, piece as ChessBoard['turn'], promotion ?? 'q');
+  } catch (error) {
+    throw new BadRequestException((error as Error).message);
+  }
 }
 
 /** Índice (0 o 1) del jugador al que le toca según el `turn` del tablero. */

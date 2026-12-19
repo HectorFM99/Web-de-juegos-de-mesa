@@ -130,6 +130,7 @@ function makeBoardApi() {
     renderTicTacToe: (board, options) => renders.push({ type: "tic", board, options }),
     renderConnectFour: (board, options) => renders.push({ type: "c4", board, options }),
     renderCheckersOnline: (board, options) => renders.push({ type: "checkers", board, options }),
+    renderChessOnline: (board, options) => renders.push({ type: "chess", board, options }),
     reset: () => resets++,
   };
   return { api, renders, resets: () => resets };
@@ -208,7 +209,7 @@ test("chatMessageElement usa textContent y marca los mensajes propios", () => {
 test("initOnline no hace nada sin panel, sin juego online o sin dependencias", () => {
   const { mp } = makeMultiplayer();
   assert.strictEqual(load({ mp, ids: [] }).controller, null);
-  assert.strictEqual(load({ mp, game: "chess" }).controller, null);
+  assert.strictEqual(load({ mp, game: "memory" }).controller, null);
   assert.strictEqual(load({ mp: undefined }).controller, null);
 });
 
@@ -295,6 +296,37 @@ test("Damas busca rival con matchmaking como los demás juegos", async () => {
   const { controller } = load({ mp, game: "checkers" });
   await controller.startSearch();
   assert.deepStrictEqual(calls.findMatch[0], ["CHECKERS", null]);
+  assert.strictEqual(controller.session.gameId, GAME_ID);
+});
+
+test("Ajedrez crea partidas CHESS y envía origen, destino y coronación", async () => {
+  const { mp, calls } = makeMultiplayer();
+  const { board, controller, mod } = load({ mp, game: "chess" });
+  await controller.create();
+  assert.deepStrictEqual(calls.createGame, [["CHESS"]]);
+  const render = board.renders.at(-1);
+  assert.strictEqual(render.type, "chess");
+  assert.strictEqual(render.options.myPiece, "white");
+  render.options.onMove(0, 8, "n");
+  await flush();
+  await flush();
+  assert.deepStrictEqual(calls.submitMove, [[GAME_ID, 0, 8, "n"]]);
+  assert.strictEqual(
+    mod.statusText({ status: "PLAYING", isMyTurn: true, myIndex: 1, boardState: {} }, mod.ONLINE_GAMES.chess),
+    "Tu turno (juegas con negras)",
+  );
+});
+
+test("Ajedrez busca rival con matchmaking como los demás juegos", async () => {
+  const { mp, calls } = makeMultiplayer({
+    findMatch: async (...args) => {
+      (calls.findMatch ??= []).push(args);
+      return { gameId: GAME_ID, matched: true, status: "PLAYING" };
+    },
+  });
+  const { controller } = load({ mp, game: "chess" });
+  await controller.startSearch();
+  assert.deepStrictEqual(calls.findMatch[0], ["CHESS", null]);
   assert.strictEqual(controller.session.gameId, GAME_ID);
 });
 

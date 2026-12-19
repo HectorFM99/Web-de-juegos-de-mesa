@@ -1,5 +1,5 @@
 /**
- * Modo online de Tres en raya, Conecta 4 y Damas.
+ * Modo online de Tres en raya, Conecta 4, Damas y Ajedrez.
  *
  * Usa window.multiplayer (js/multiplayer.js) para hablar con el backend y
  * window.sobremesaBoard (js/game.js) para pintar el tablero que devuelve el
@@ -24,6 +24,12 @@ const ONLINE_GAMES = {
     render: 'renderCheckersOnline',
     pieces: ['red', 'black'],
     labels: { red: 'rojas', black: 'negras' },
+  },
+  chess: {
+    type: 'CHESS',
+    render: 'renderChessOnline',
+    pieces: ['white', 'black'],
+    labels: { white: 'blancas', black: 'negras' },
   },
 };
 
@@ -138,7 +144,7 @@ function initOnline({ searchIntervalMs = SEARCH_INTERVAL_MS } = {}) {
     const game = session.game;
     boardApi[config.render](game.boardState, {
       canPlay: game.isMyTurn && !session.busy,
-      onMove: (position, from) => void play(position, from),
+      onMove: (position, from, promotion) => void play(position, from, promotion),
       statusText: statusText(game, config),
       myPiece: config.pieces[game.myIndex],
     });
@@ -171,14 +177,15 @@ function initOnline({ searchIntervalMs = SEARCH_INTERVAL_MS } = {}) {
     }
   }
 
-  /** `from` solo llega en los juegos que mueven fichas (damas). */
-  async function play(position, from) {
+  /** `from` solo llega en los juegos que mueven fichas (damas, ajedrez); `promotion`, al coronar un peón. */
+  async function play(position, from, promotion) {
     if (session.busy || !session.game?.isMyTurn) return;
     session.busy = true;
     showError();
     try {
       if (from === undefined) await mp.submitMove(session.gameId, position);
-      else await mp.submitMove(session.gameId, position, from);
+      else if (promotion === undefined) await mp.submitMove(session.gameId, position, from);
+      else await mp.submitMove(session.gameId, position, from, promotion);
       session.subscription?.notify('game');
     } catch (e) {
       showError(e.message);

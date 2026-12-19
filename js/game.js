@@ -29,7 +29,9 @@ const CHESS_GLYPHS = {
 let state;
 
 function setStatus(message) {
-  if (statusEl) statusEl.textContent = message;
+  if (!statusEl) return;
+  statusEl.replaceChildren?.(); // quita el selector de coronación si estaba abierto
+  statusEl.textContent = message;
 }
 
 function reset() {
@@ -390,6 +392,39 @@ function clickCheckers(index) {
   renderCheckers();
 }
 
+// --- Ajedrez ---------------------------------------------------------------
+// Reglas completas: jaque, jaque mate, ahogado, enroque, captura al paso,
+// coronación a elección, material insuficiente y regla de los 50 movimientos.
+// Son las mismas que aplica el servidor (backend/src/games/chess-rules.ts).
+// Casillas 0-63: fila 0 = octava fila (negras), fila 7 = primera (blancas).
+
+const CHESS_PROMOTIONS = ["q", "r", "b", "n"];
+const CHESS_PROMOTION_NAMES = { q: "dama", r: "torre", b: "alfil", n: "caballo" };
+const CHESS_SIDE_LABELS = { white: "blancas", black: "negras" };
+const CHESS_END_TEXT = {
+  checkmate: "jaque mate",
+  stalemate: "rey ahogado",
+  insufficient: "material insuficiente",
+  fifty: "regla de los 50 movimientos",
+};
+const CHESS_KNIGHT_STEPS = [
+  [-2, -1],
+  [-2, 1],
+  [-1, -2],
+  [-1, 2],
+  [1, -2],
+  [1, 2],
+  [2, -1],
+  [2, 1],
+];
+/** Rey, destino del rey, torre, destino de la torre, casillas vacías y casillas sin atacar. */
+const CHESS_CASTLES = [
+  { right: "K", king: 60, to: 62, rook: 63, rookTo: 61, empty: [61, 62], safe: [60, 61, 62] },
+  { right: "Q", king: 60, to: 58, rook: 56, rookTo: 59, empty: [57, 58, 59], safe: [60, 59, 58] },
+  { right: "k", king: 4, to: 6, rook: 7, rookTo: 5, empty: [5, 6], safe: [4, 5, 6] },
+  { right: "q", king: 4, to: 2, rook: 0, rookTo: 3, empty: [1, 2, 3], safe: [4, 3, 2] },
+];
+
 function startChess() {
   const row = ["r", "n", "b", "q", "k", "b", "n", "r"];
   state = {
@@ -397,6 +432,12 @@ function startChess() {
     turn: "white",
     selected: null,
     done: false,
+    castling: { K: true, Q: true, k: true, q: true },
+    enPassant: null,
+    halfmove: 0,
+    lastMove: null,
+    check: false,
+    pendingPromotion: null,
   };
   row.forEach((piece, column) => {
     state.cells[column] = piece;
@@ -412,47 +453,8 @@ function chessSide(piece) {
   return piece === piece.toUpperCase() ? "white" : "black";
 }
 
-function addChessDestination(moves, row, col, side) {
-  if (!isOnBoard(row, col)) return false;
-  const destination = boardIndex(row, col);
-  const target = state.cells[destination];
-  if (target && chessSide(target) === side) return false;
-  moves.push(destination);
-  return !target;
-}
-
-function addPawnSingleStep(moves, row, col, side) {
-  const direction = side === "white" ? -1 : 1;
-  const nextRow = row + direction;
-  if (!isOnBoard(nextRow, col)) return;
-  const nextIdx = boardIndex(nextRow, col);
-  if (state.cells[nextIdx]) return;
-  moves.push(nextIdx);
-  const startingRow = side === "white" ? 6 : 1;
-  const doubleRow = row + direction * 2;
-  const doubleIdx = boardIndex(doubleRow, col);
-  if (row === startingRow && !state.cells[doubleIdx]) {
-    moves.push(doubleIdx);
-  }
-}
-
-function addPawnCaptures(moves, row, col, side) {
-  const direction = side === "white" ? -1 : 1;
-  const nextRow = row + direction;
-  for (const offset of [-1, 1]) {
-    const targetCol = col + offset;
-    if (!isOnBoard(nextRow, targetCol)) continue;
-    const targetIdx = boardIndex(nextRow, targetCol);
-    const target = state.cells[targetIdx];
-    if (target && chessSide(target) !== side) {
-      moves.push(targetIdx);
-    }
-  }
-}
-
-function addPawnMoves(moves, row, col, side) {
-  addPawnSingleStep(moves, row, col, side);
-  addPawnCaptures(moves, row, col, side);
+function chessOpponent(side) {
+  return side === "white" ? "black" : "white";
 }
 
 function chessDirections(type) {
@@ -474,67 +476,253 @@ function chessDirections(type) {
   return [];
 }
 
-function addLeaperMoves(moves, row, col, side) {
-  const offsets = [
-    [-2, -1],
-    [-2, 1],
-    [-1, -2],
-    [-1, 2],
-    [1, -2],
-    [1, 2],
-    [2, -1],
-    [2, 1],
-  ];
-  offsets.forEach(([dr, dc]) =>
-    addChessDestination(moves, row + dr, col + dc, side),
-  );
+/** ¿Ataca `bySide` la casilla `square`? */
+function chessSquareAttacked(cells, square, bySide) {
+  const row = Math.floor(square / BOARD_SIZE);
+  const col = square % BOARD_SIZE;
+  const is = (r, c, type) => {
+    if (!isOnBoard(r, c)) return false;
+    const piece = cells[boardIndex(r, c)];
+    return Boolean(piece) && chessSide(piece) === bySide && piece.toLowerCase() === type;
+  };
+  // Un peón blanco ataca hacia arriba, así que se le busca una fila por debajo.
+  const pawnRow = bySide === "white" ? row + 1 : row - 1;
+  if (is(pawnRow, col - 1, "p") || is(pawnRow, col + 1, "p")) return true;
+  if (CHESS_KNIGHT_STEPS.some(([dr, dc]) => is(row + dr, col + dc, "n"))) return true;
+  if (chessDirections("k").some(([dr, dc]) => is(row + dr, col + dc, "k"))) return true;
+  const slides = (type, attackers) =>
+    chessDirections(type).some(([dr, dc]) => {
+      let r = row + dr;
+      let c = col + dc;
+      while (isOnBoard(r, c)) {
+        const piece = cells[boardIndex(r, c)];
+        if (piece) return chessSide(piece) === bySide && attackers.includes(piece.toLowerCase());
+        r += dr;
+        c += dc;
+      }
+      return false;
+    });
+  return slides("b", ["b", "q"]) || slides("r", ["r", "q"]);
 }
 
-function addSlidingMoves(moves, row, col, side, type) {
+function chessInCheck(cells, side) {
+  const king = cells.indexOf(side === "white" ? "K" : "k");
+  return king !== -1 && chessSquareAttacked(cells, king, chessOpponent(side));
+}
+
+/** Añade la casilla si está vacía o tiene una pieza rival; devuelve si se puede seguir deslizando. */
+function addChessDestination(moves, cells, row, col, side) {
+  if (!isOnBoard(row, col)) return false;
+  const destination = boardIndex(row, col);
+  const target = cells[destination];
+  if (target && chessSide(target) === side) return false;
+  moves.push(destination);
+  return !target;
+}
+
+function addPawnMoves(moves, position, row, col, side) {
+  const { cells } = position;
+  const direction = side === "white" ? -1 : 1;
+  const startingRow = side === "white" ? 6 : 1;
+  const nextRow = row + direction;
+  if (isOnBoard(nextRow, col) && !cells[boardIndex(nextRow, col)]) {
+    moves.push(boardIndex(nextRow, col));
+    const doubleIdx = boardIndex(row + direction * 2, col);
+    if (row === startingRow && !cells[doubleIdx]) moves.push(doubleIdx);
+  }
+  for (const offset of [-1, 1]) {
+    if (!isOnBoard(nextRow, col + offset)) continue;
+    const targetIdx = boardIndex(nextRow, col + offset);
+    const target = cells[targetIdx];
+    if ((target && chessSide(target) !== side) || targetIdx === position.enPassant) {
+      moves.push(targetIdx);
+    }
+  }
+}
+
+function addLeaperMoves(moves, cells, row, col, side) {
+  CHESS_KNIGHT_STEPS.forEach(([dr, dc]) => addChessDestination(moves, cells, row + dr, col + dc, side));
+}
+
+function addSlidingMoves(moves, cells, row, col, side, type) {
+  const maxSteps = type === "k" ? 1 : BOARD_SIZE - 1;
   for (const [dr, dc] of chessDirections(type)) {
     let targetRow = row + dr;
     let targetCol = col + dc;
-    const maxSteps = type === "k" ? 1 : BOARD_SIZE - 1;
     for (let step = 0; step < maxSteps; step++) {
-      if (!addChessDestination(moves, targetRow, targetCol, side)) break;
+      if (!addChessDestination(moves, cells, targetRow, targetCol, side)) break;
       targetRow += dr;
       targetCol += dc;
     }
   }
 }
 
-function chessMoves(from) {
-  const piece = state.cells[from];
+function addCastlingMoves(moves, position, from, side) {
+  const { cells, castling } = position;
+  for (const castle of CHESS_CASTLES) {
+    if (castle.king !== from || !castling?.[castle.right]) continue;
+    if (chessSide(castle.right) !== side) continue;
+    if (cells[castle.rook] !== (side === "white" ? "R" : "r")) continue;
+    if (castle.empty.some((square) => cells[square])) continue;
+    if (castle.safe.some((square) => chessSquareAttacked(cells, square, chessOpponent(side)))) continue;
+    moves.push(castle.to);
+  }
+}
+
+/** Destinos de la pieza en `from` sin comprobar si dejan al propio rey en jaque. */
+function chessPseudoMoves(position, from) {
+  const piece = position.cells[from];
   if (!piece) return [];
   const side = chessSide(piece);
   const row = Math.floor(from / BOARD_SIZE);
   const col = from % BOARD_SIZE;
   const type = piece.toLowerCase();
   const moves = [];
-  if (type === "p") addPawnMoves(moves, row, col, side);
-  else if (type === "n") addLeaperMoves(moves, row, col, side);
-  else addSlidingMoves(moves, row, col, side, type);
+  if (type === "p") addPawnMoves(moves, position, row, col, side);
+  else if (type === "n") addLeaperMoves(moves, position.cells, row, col, side);
+  else addSlidingMoves(moves, position.cells, row, col, side, type);
+  if (type === "k") addCastlingMoves(moves, position, from, side);
   return moves;
+}
+
+/** Aplica una jugada (pseudo-legal) y devuelve la posición nueva sin tocar la original. */
+function chessMakeMove(position, from, to, promotion = "q") {
+  const cells = [...position.cells];
+  const castling = { ...(position.castling || {}) };
+  const piece = cells[from];
+  const side = chessSide(piece);
+  const type = piece.toLowerCase();
+  let capture = Boolean(cells[to]);
+  cells[to] = piece;
+  cells[from] = "";
+  if (type === "p") {
+    if (to === position.enPassant) {
+      cells[to + (side === "white" ? BOARD_SIZE : -BOARD_SIZE)] = "";
+      capture = true;
+    }
+    if (chessIsPromotion(position.cells, from, to)) {
+      cells[to] = side === "white" ? promotion.toUpperCase() : promotion;
+    }
+  }
+  if (type === "k") {
+    const castle = CHESS_CASTLES.find((c) => c.king === from && c.to === to);
+    if (castle) {
+      cells[castle.rookTo] = cells[castle.rook];
+      cells[castle.rook] = "";
+    }
+    if (side === "white") castling.K = castling.Q = false;
+    else castling.k = castling.q = false;
+  }
+  for (const castle of CHESS_CASTLES) {
+    if (from === castle.rook || to === castle.rook) castling[castle.right] = false;
+  }
+  const doubleStep = type === "p" && Math.abs(to - from) === 2 * BOARD_SIZE;
+  return {
+    cells,
+    castling,
+    enPassant: doubleStep ? (from + to) / 2 : null,
+    halfmove: type === "p" || capture ? 0 : (position.halfmove || 0) + 1,
+  };
+}
+
+/** Jugadas legales de `side`: las que no dejan a su rey en jaque. */
+function chessLegalMoves(position, side) {
+  const moves = [];
+  position.cells.forEach((piece, from) => {
+    if (!piece || chessSide(piece) !== side) return;
+    for (const to of chessPseudoMoves(position, from)) {
+      if (!chessInCheck(chessMakeMove(position, from, to).cells, side)) moves.push({ from, to });
+    }
+  });
+  return moves;
+}
+
+function chessIsPromotion(cells, from, to) {
+  const piece = cells[from];
+  if (piece?.toLowerCase() !== "p") return false;
+  return Math.floor(to / BOARD_SIZE) === (chessSide(piece) === "white" ? 0 : BOARD_SIZE - 1);
+}
+
+/** Solo reyes, o reyes y un único alfil o caballo: nadie puede dar mate. */
+function chessInsufficientMaterial(cells) {
+  const others = cells.filter((piece) => piece && piece.toLowerCase() !== "k");
+  return others.length === 0 || (others.length === 1 && ["b", "n"].includes(others[0].toLowerCase()));
+}
+
+/** Destinos legales de la pieza en `from` en la partida local. */
+function chessMoves(from) {
+  const piece = state.cells[from];
+  if (!piece) return [];
+  return chessLegalMoves(state, chessSide(piece))
+    .filter((move) => move.from === from)
+    .map((move) => move.to);
+}
+
+/**
+ * Muestra en la barra de estado los botones para elegir la pieza de coronación.
+ * Lo usan la partida local y la online.
+ */
+function showPromotionPicker(side, onPick) {
+  if (!statusEl) {
+    onPick("q");
+    return;
+  }
+  const label = document.createElement("span");
+  label.textContent = "Corona en: ";
+  const buttons = CHESS_PROMOTIONS.map((type) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "promotion-choice";
+    button.textContent = CHESS_GLYPHS[side === "white" ? type.toUpperCase() : type];
+    button.setAttribute("aria-label", `Coronar en ${CHESS_PROMOTION_NAMES[type]}`);
+    button.addEventListener("click", () => onPick(type));
+    return button;
+  });
+  statusEl.replaceChildren(label, ...buttons);
+}
+
+/** Clases de una casilla de ajedrez: color, selección, destinos, última jugada y rey en jaque. */
+function chessSquareClass(index, { selected, targets, lastMove, checkedKing }) {
+  const r = Math.floor(index / BOARD_SIZE);
+  const c = index % BOARD_SIZE;
+  let className = `square ${(r + c) % 2 ? "dark" : "light"}`;
+  if (selected === index) className += " selected";
+  if (targets.includes(index)) className += " possible";
+  if (lastMove && (lastMove.from === index || lastMove.to === index)) className += " last-move";
+  if (checkedKing === index) className += " in-check";
+  return className;
+}
+
+function chessPieceElement(piece) {
+  const token = document.createElement("span");
+  token.className = `chess-piece${piece === piece.toLowerCase() ? " black" : ""}`;
+  token.textContent = CHESS_GLYPHS[piece];
+  return token;
+}
+
+function chessCheckedKing(position, side) {
+  return position.check ? position.cells.indexOf(side === "white" ? "K" : "k") : -1;
 }
 
 function renderChess() {
   board.replaceChildren();
+  const marks = {
+    selected: state.selected,
+    targets: state.selected === null ? [] : chessMoves(state.selected),
+    lastMove: state.lastMove,
+    checkedKing: chessCheckedKing(state, state.done ? chessOpponent(state.turn) : state.turn),
+  };
   state.cells.forEach((piece, index) => {
-    const r = Math.floor(index / BOARD_SIZE);
-    const c = index % BOARD_SIZE;
     const cell = document.createElement("button");
-    const color = (r + c) % 2 ? "dark" : "light";
-    const selected = state.selected === index ? " selected" : "";
-    cell.className = `square ${color}${selected}`;
-    if (piece) {
-      const token = document.createElement("span");
-      token.className = `chess-piece${piece === piece.toLowerCase() ? " black" : ""}`;
-      token.textContent = CHESS_GLYPHS[piece];
-      cell.append(token);
-    }
+    cell.className = chessSquareClass(index, marks);
+    if (piece) cell.append(chessPieceElement(piece));
     cell.addEventListener("click", () => clickChess(index));
     board.append(cell);
   });
+}
+
+function chessTurnText() {
+  return `Turno de ${CHESS_SIDE_LABELS[state.turn]}${state.check ? " · ¡Jaque!" : ""}`;
 }
 
 function selectChessPiece(index) {
@@ -542,35 +730,58 @@ function selectChessPiece(index) {
   state.selected = piece && chessSide(piece) === state.turn ? index : null;
 }
 
-function finishChessTurn(moving, capturedKing) {
-  state.turn = state.turn === "white" ? "black" : "white";
+/** Pasa el turno y comprueba jaque, mate, ahogado, material insuficiente y 50 movimientos. */
+function finishChessTurn(moving) {
+  const side = chessSide(moving);
+  const rival = chessOpponent(side);
   state.selected = null;
-  if (capturedKing) {
+  state.check = chessInCheck(state.cells, rival);
+  let reason = null;
+  if (chessLegalMoves(state, rival).length === 0) reason = state.check ? "checkmate" : "stalemate";
+  else if (chessInsufficientMaterial(state.cells)) reason = "insufficient";
+  else if (state.halfmove >= 100) reason = "fifty";
+
+  if (reason === "checkmate") {
     state.done = true;
-    setStatus(
-      `¡Ganan ${chessSide(moving) === "white" ? "blancas" : "negras"}!`,
-    );
+    setStatus(`¡Jaque mate! Ganan ${CHESS_SIDE_LABELS[side]}`);
+  } else if (reason) {
+    state.done = true;
+    setStatus(`Tablas: ${CHESS_END_TEXT[reason]}`);
   } else {
-    setStatus(`Turno de ${state.turn === "white" ? "blancas" : "negras"}`);
+    state.turn = rival;
+    setStatus(chessTurnText());
   }
 }
 
-function applyChessMove(index) {
-  const moving = state.cells[state.selected];
-  const capturedKing = state.cells[index]?.toLowerCase() === "k";
-  state.cells[index] = moving;
-  state.cells[state.selected] = "";
-  const promotes = moving.toLowerCase() === "p" && (index < BOARD_SIZE || index >= BOARD_SIZE * (BOARD_SIZE - 1));
-  if (promotes) state.cells[index] = chessSide(moving) === "white" ? "Q" : "q";
-  finishChessTurn(moving, capturedKing);
+function applyChessMove(index, promotion = "q") {
+  const from = state.selected;
+  const moving = state.cells[from];
+  Object.assign(state, chessMakeMove(state, from, index, promotion));
+  state.lastMove = { from, to: index };
+  finishChessTurn(moving);
 }
 
 function clickChess(index) {
   if (state.done) return;
-  if (state.selected === null) {
+  if (state.pendingPromotion) {
+    // Pulsar el tablero mientras se elige pieza cancela la jugada.
+    state.pendingPromotion = null;
+    state.selected = null;
+    setStatus(chessTurnText());
+  } else if (state.selected === null) {
     selectChessPiece(index);
   } else if (chessMoves(state.selected).includes(index)) {
-    applyChessMove(index);
+    if (chessIsPromotion(state.cells, state.selected, index)) {
+      state.pendingPromotion = { from: state.selected, to: index };
+      showPromotionPicker(state.turn, (piece) => {
+        if (!state.pendingPromotion) return;
+        state.pendingPromotion = null;
+        applyChessMove(index, piece);
+        renderChess();
+      });
+    } else {
+      applyChessMove(index);
+    }
   } else {
     selectChessPiece(index);
   }
@@ -816,7 +1027,7 @@ function moveToFoundation(index) {
 reset();
 
 /**
- * Render de partidas online (Tres en raya, Conecta 4 y Damas).
+ * Render de partidas online (Tres en raya, Conecta 4, Damas y Ajedrez).
  * Solo pintan el tablero que envía el servidor: no cambian el estado. El clic
  * llama a `onMove(casilla | columna)` y el servidor decide si la jugada vale.
  */
@@ -947,9 +1158,77 @@ function renderCheckersOnline(boardState, { canPlay = false, onMove, statusText,
   }
 }
 
+/** Pieza seleccionada en la partida online de ajedrez (solo vive en el navegador). */
+let onlineChessSelected = null;
+
+/** Texto de estado de ajedrez online: añade el jaque o el motivo del final. */
+function chessOnlineStatus(boardState, statusText, canPlay) {
+  if (boardState.done && boardState.reason) return `${statusText} (${CHESS_END_TEXT[boardState.reason]})`;
+  if (boardState.check && canPlay) return `${statusText} · ¡Jaque!`;
+  return statusText;
+}
+
+/**
+ * Tablero online de ajedrez. Las jugadas posibles llegan del servidor
+ * (`boardState.legalMoves`); el clic envía `onMove(destino, origen, coronación)`.
+ */
+function renderChessOnline(boardState, { canPlay = false, onMove, statusText, myPiece = "white" } = {}) {
+  if (!board || !boardState) return;
+  const legal = canPlay ? boardState.legalMoves || [] : [];
+  if (!legal.some((move) => move.from === onlineChessSelected)) onlineChessSelected = null;
+  const marks = {
+    selected: onlineChessSelected,
+    targets: legal.filter((move) => move.from === onlineChessSelected).map((move) => move.to),
+    lastMove: boardState.lastMove,
+    checkedKing: chessCheckedKing(boardState, boardState.done ? chessOpponent(boardState.turn) : boardState.turn),
+  };
+
+  board.replaceChildren();
+  // Cada jugador ve sus piezas abajo: las negras ven el tablero girado.
+  const order = boardState.cells.map((_, index) => index);
+  if (myPiece === "black") order.reverse();
+  order.forEach((index) => {
+    const piece = boardState.cells[index];
+    const cell = document.createElement("button");
+    const r = Math.floor(index / BOARD_SIZE);
+    const c = index % BOARD_SIZE;
+    cell.className = chessSquareClass(index, marks);
+    cell.setAttribute("aria-label", `${"abcdefgh"[c]}${BOARD_SIZE - r}`);
+    cell.disabled = !canPlay;
+    if (piece) cell.append(chessPieceElement(piece));
+    cell.addEventListener("click", () => {
+      if (!canPlay) return;
+      if (onlineChessSelected !== null && marks.targets.includes(index)) {
+        const from = onlineChessSelected;
+        if (chessIsPromotion(boardState.cells, from, index)) {
+          showPromotionPicker(myPiece, (promotion) => {
+            onlineChessSelected = null;
+            onMove?.(index, from, promotion);
+          });
+          return;
+        }
+        onlineChessSelected = null;
+        onMove?.(index, from);
+        return;
+      }
+      onlineChessSelected = legal.some((move) => move.from === index) ? index : null;
+      renderChessOnline(boardState, { canPlay, onMove, statusText, myPiece });
+    });
+    board.append(cell);
+  });
+  if (statusText) setStatus(chessOnlineStatus(boardState, statusText, canPlay));
+}
+
 // API para el modo online (js/game-online.js) en el navegador.
 if (typeof window !== "undefined") {
-  window.sobremesaBoard = { renderTicTacToe, renderConnectFour, renderCheckersOnline, reset, setStatus };
+  window.sobremesaBoard = {
+    renderTicTacToe,
+    renderConnectFour,
+    renderCheckersOnline,
+    renderChessOnline,
+    reset,
+    setStatus,
+  };
 }
 
 /* global module */
@@ -977,6 +1256,16 @@ if (typeof module !== "undefined" && module.exports) {
     addLeaperMoves,
     addSlidingMoves,
     chessMoves,
+    chessOpponent,
+    chessSquareAttacked,
+    chessInCheck,
+    chessPseudoMoves,
+    chessMakeMove,
+    chessLegalMoves,
+    chessIsPromotion,
+    chessInsufficientMaterial,
+    addCastlingMoves,
+    showPromotionPicker,
     selectChessPiece,
     finishChessTurn,
     applyChessMove,
@@ -995,5 +1284,6 @@ if (typeof module !== "undefined" && module.exports) {
     renderConnectFour,
     renderCheckersOnline,
     onlineCheckerMoves,
+    renderChessOnline,
   };
 }

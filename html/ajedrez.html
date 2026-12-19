@@ -10,13 +10,15 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="../css/game.css">
+    <link rel="stylesheet" href="../css/theme.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous" defer></script>
     <link rel="stylesheet" href="../css/user-menu.css">
     <script src="../js/config.js" defer></script>
     <script src="../js/api.js" defer></script>
-    <script src="../js/game.js" defer>
-    </script>
-    <script src="../js/auth-guard.js?v=2" defer></script>
-      <link rel="stylesheet" href="../css/theme.css">
+    <script src="../js/auth-guard.js?v=3" defer></script>
+    <script src="../js/game.js" defer></script>
+    <script src="../js/multiplayer.js" defer></script>
+    <script src="../js/game-online.js" defer></script>
     <script src="../js/user-menu.js" defer></script>
     <script src="../js/theme.js" defer></script>
   </head>
@@ -37,15 +39,59 @@
         <h1>Ajedrez</h1>
         <p>Piensa tu próximo movimiento y conquista el tablero.</p>
       </section>
-      <section class="play-area">
-        <div class="game-toolbar">
-          <p id="status" aria-live="polite">Turno de blancas</p>
-          <button class="reset-button" id="reset">Nueva partida</button>
-        </div>
-        <div id="board" class="board chess-board" aria-label="Tablero de ajedrez">
-        </div>
-        <p class="game-help">Selecciona una pieza y luego su casilla de destino. Reglas de movimiento básicas.</p>
-      </section>
+
+      <div class="game-layout">
+        <section class="play-area">
+          <div class="game-toolbar">
+            <p id="status" aria-live="polite">Turno de blancas</p>
+            <div class="toolbar-actions">
+              <button class="reset-button" id="reset" type="button">Nueva partida</button>
+              <button class="online-toggle" id="online-toggle" type="button" aria-expanded="false" aria-controls="online-panel">Jugar online</button>
+            </div>
+          </div>
+          <div id="board" class="board chess-board" aria-label="Tablero de ajedrez"></div>
+          <p class="game-help">Selecciona una pieza y luego su casilla de destino. Reglas completas: jaque, enroque, captura al paso y coronación.</p>
+        </section>
+
+        <aside id="online-panel" class="online-panel" aria-labelledby="online-title" hidden>
+          <h2 id="online-title">Partida online</h2>
+          <p id="online-error" class="online-error" role="alert" hidden></p>
+
+          <div id="online-lobby" class="online-lobby">
+            <button id="online-search" class="online-button" type="button">Buscar rival</button>
+            <p class="online-hint">Te emparejamos con alguien que esté buscando partida ahora mismo.</p>
+            <p class="online-divider">o juega con alguien que conozcas</p>
+            <button id="online-create" class="online-button online-button-secondary" type="button">Crear partida con código</button>
+            <form id="online-join-form" class="online-join">
+              <label for="online-game-id">O únete con un código</label>
+              <input id="online-game-id" type="text" autocomplete="off" spellcheck="false" placeholder="Código de partida" required>
+              <button class="online-button online-button-secondary" type="submit">Unirse</button>
+            </form>
+          </div>
+
+          <div id="online-searching" class="online-searching" hidden>
+            <span class="online-spinner" aria-hidden="true"></span>
+            <p role="status">Buscando rival…</p>
+            <button id="online-cancel-search" class="online-link" type="button">Cancelar búsqueda</button>
+          </div>
+
+          <div id="online-game" class="online-game" hidden>
+            <div class="online-code">
+              <span>Código</span>
+              <code id="online-game-code"></code>
+              <button id="online-copy" class="online-link" type="button">Copiar</button>
+            </div>
+            <p id="online-players" class="online-players"></p>
+            <ul id="online-messages" class="online-messages" aria-label="Chat de la partida" aria-live="polite"></ul>
+            <form id="online-chat-form" class="online-chat">
+              <label class="visually-hidden" for="online-message-input">Mensaje</label>
+              <input id="online-message-input" type="text" maxlength="500" autocomplete="off" placeholder="Escribe un mensaje…">
+              <button class="online-button" type="submit">Enviar</button>
+            </form>
+            <button id="online-leave" class="online-link online-leave" type="button">Salir de la partida</button>
+          </div>
+        </aside>
+      </div>
     </main>
   </body>
 </html>
