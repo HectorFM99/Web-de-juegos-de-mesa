@@ -53,17 +53,19 @@ if (resetButton) {
 
 // --- Game feeling (js/game-feel.js): sonidos y ventana de resultado ---------
 
-function gameFeel() {
+// No puede llamarse gameFeel: en el navegador una función global de este script
+// se convierte en window.gameFeel y taparía la API de js/game-feel.js.
+function feelApi() {
   return typeof window === "undefined" ? undefined : window.gameFeel;
 }
 
 function playSound(name) {
-  gameFeel()?.play?.(name);
+  feelApi()?.play?.(name);
 }
 
 /** Ventana de fin de partida local: "Revancha" empieza otra. */
 function celebrate(outcome, title, subtitle = "") {
-  gameFeel()?.showResult?.({ outcome, title, subtitle, primaryLabel: "Revancha", onPrimary: reset });
+  feelApi()?.showResult?.({ outcome, title, subtitle, primaryLabel: "Revancha", onPrimary: reset });
 }
 
 /** Marca con `.winning` las casillas de la línea ganadora. */
