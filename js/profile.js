@@ -22,6 +22,7 @@ const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const STAT_GAMES = [
   { type: 'TIC_TAC_TOE', label: 'Tres en raya' },
   { type: 'CONNECT_FOUR', label: 'Conecta 4' },
+  { type: 'CHECKERS', label: 'Damas' },
 ];
 
 function api() {

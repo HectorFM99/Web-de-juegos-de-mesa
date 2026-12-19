@@ -88,7 +88,7 @@ test("funciones puras: recorte, validación y resumen", () => {
     winRate: 50,
   });
   assert.deepStrictEqual(mod.statSummary(), { wins: 0, losses: 0, draws: 0, total: 0, winRate: 0 });
-  assert.deepStrictEqual(mod.STAT_GAMES.map((g) => g.type), ["TIC_TAC_TOE", "CONNECT_FOUR"]);
+  assert.deepStrictEqual(mod.STAT_GAMES.map((g) => g.type), ["TIC_TAC_TOE", "CONNECT_FOUR", "CHECKERS"]);
 });
 
 test("imageToAvatar recorta, reduce a 128×128 y prefiere webp", () => {
@@ -123,6 +123,7 @@ test("carga el perfil y las estadísticas por juego", async () => {
   assert.deepStrictEqual(tabLabels(elements["stats-tabs"]), [
     ["Tres en raya", "true"],
     ["Conecta 4", "false"],
+    ["Damas", "false"],
   ]);
   assert.deepStrictEqual(statValues(elements["stats-panel"]), [
     ["Victorias", "3"],
@@ -145,11 +146,13 @@ test("las flechas cambian de pestaña y otras teclas no", async () => {
   assert.strictEqual(page.state.selected, "CONNECT_FOUR");
   assert.strictEqual(tabs.children[1].focused, true);
   tabs.fire("keydown", { key: "ArrowRight" });
+  assert.strictEqual(page.state.selected, "CHECKERS");
+  tabs.fire("keydown", { key: "ArrowRight" });
   assert.strictEqual(page.state.selected, "TIC_TAC_TOE");
   tabs.fire("keydown", { key: "ArrowLeft" });
-  assert.strictEqual(page.state.selected, "CONNECT_FOUR");
+  assert.strictEqual(page.state.selected, "CHECKERS");
   assert.strictEqual(tabs.fire("keydown", { key: "Tab" }), false);
-  assert.strictEqual(page.state.selected, "CONNECT_FOUR");
+  assert.strictEqual(page.state.selected, "CHECKERS");
 });
 
 test("una partida en singular y estadísticas que faltan", async () => {

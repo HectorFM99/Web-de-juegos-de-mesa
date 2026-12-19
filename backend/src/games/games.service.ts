@@ -18,6 +18,7 @@ import {
   ONLINE_GAME_TYPES,
   OnlineBoard,
   OnlineGameType,
+  turnIndex,
 } from './game-rules';
 
 const USER_SUMMARY = { select: { id: true, username: true } } as const;
@@ -235,15 +236,16 @@ export class GamesService {
       throw new BadRequestException('Este juego no tiene modo online');
     }
 
-    const board = applyMove(game.gameType, game.boardState as unknown as OnlineBoard, dto.position, myIndex);
-    const nextTurn = myIndex === 0 ? 1 : 0;
+    const board = applyMove(game.gameType, game.boardState as unknown as OnlineBoard, dto.position, myIndex, dto.from);
+    // Normalmente pasa al rival, pero en damas una captura en cadena mantiene el turno.
+    const nextTurn = board.done ? myIndex : turnIndex(game.gameType, board);
 
     // Actualización condicionada al turno leído: si otra petición se adelantó, no se pisa.
     const { count } = await this.prisma.game.updateMany({
       where: { id: game.id, currentTurn: myIndex, status: GameStatus.PLAYING },
       data: {
         boardState: board as unknown as Prisma.InputJsonValue,
-        currentTurn: board.done ? myIndex : nextTurn,
+        currentTurn: nextTurn,
         status: board.done ? GameStatus.FINISHED : GameStatus.PLAYING,
         ...(board.done ? { winnerId: board.winner ? userId : null, finishedAt: new Date() } : {}),
       },
@@ -256,7 +258,7 @@ export class GamesService {
       message: 'Jugada registrada con éxito',
       boardState: board,
       status: board.done ? GameStatus.FINISHED : GameStatus.PLAYING,
-      isMyTurn: false,
+      isMyTurn: !board.done && nextTurn === myIndex,
     };
   }
 
