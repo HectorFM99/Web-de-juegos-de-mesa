@@ -681,3 +681,86 @@ test("si la respuesta de búsqueda llega tras cancelar, se ignora", async () => 
   await searching;
   assert.strictEqual(controller.session.gameId, null);
 });
+
+// --- Game feeling: ventana de resultado y sonidos ---
+
+function spyFeel() {
+  const feel = { results: [], sounds: [] };
+  global.window.gameFeel = {
+    showResult: (options) => feel.results.push(options),
+    play: (name) => feel.sounds.push(name),
+  };
+  return feel;
+}
+
+test("resultFor traduce el final de la partida para la ventana", () => {
+  const { mod } = load({ mp: makeMultiplayer().mp });
+  const tic = mod.ONLINE_GAMES["tic-tac-toe"];
+  const chess = mod.ONLINE_GAMES.chess;
+  const finished = (boardState, extra = {}) => playingGame({ status: "FINISHED", boardState, ...extra });
+  assert.deepStrictEqual(mod.resultFor(finished({ done: true, winner: "X" }), tic), {
+    outcome: "win",
+    title: "¡Has ganado!",
+    subtitle: "¡Enhorabuena!",
+  });
+  assert.deepStrictEqual(mod.resultFor(finished({ done: true, winner: "O" }), tic).outcome, "lose");
+  assert.deepStrictEqual(mod.resultFor(finished({ done: true, winner: null }), tic).outcome, "draw");
+  assert.deepStrictEqual(mod.resultFor(finished({ done: true, winner: "white", reason: "checkmate" }), chess).subtitle, "Jaque mate");
+  assert.match(mod.resultFor(finished({ done: true, winner: "black", reason: "checkmate" }), chess).subtitle, /Jaque mate\. ¡A por/);
+  assert.strictEqual(mod.resultFor(finished({ done: true, winner: null, reason: "stalemate" }), chess).subtitle, "Tablas por rey ahogado");
+  assert.strictEqual(mod.resultFor(finished({ done: false }, { winnerId: 7 }), tic).subtitle, "Tu rival abandonó la partida");
+  assert.strictEqual(mod.resultFor(finished({ done: false }, { winnerId: 8 }), tic), null, "si abandonas tú no hay ventana");
+  assert.strictEqual(mod.resultFor(finished(undefined), tic), null, "cancelada");
+});
+
+test("al terminar se abre la ventana una sola vez y 'Buscar otra partida' busca rival", async () => {
+  let game = playingGame();
+  const { mp, calls } = makeMultiplayer({ getGame: async () => game });
+  const { controller } = load({ mp });
+  const feel = spyFeel();
+  await controller.create();
+  assert.deepStrictEqual(feel.results, []);
+
+  game = playingGame({ status: "FINISHED", isMyTurn: false, boardState: { cells: ["X", "X", "X", "O", "O", "", "", "", ""], done: true, winner: "X" } });
+  await controller.refresh();
+  await controller.refresh();
+  assert.strictEqual(feel.results.length, 1);
+  const [result] = feel.results;
+  assert.strictEqual(result.outcome, "win");
+  assert.strictEqual(result.primaryLabel, "Buscar otra partida");
+  assert.deepStrictEqual(feel.sounds, [], "el final no suena como jugada: suena la ventana");
+
+  result.onPrimary();
+  await flush();
+  await flush();
+  await flush();
+  assert.strictEqual(controller.search.active, true);
+  assert.deepStrictEqual(calls.findMatch[0], ["TIC_TAC_TOE", null]);
+  await controller.cancelSearch();
+});
+
+test("perder también abre la ventana y cada jugada nueva suena", async () => {
+  let game = playingGame();
+  const { mp } = makeMultiplayer({ getGame: async () => game });
+  const { controller } = load({ mp });
+  const feel = spyFeel();
+  await controller.create();
+  await controller.refresh();
+  assert.deepStrictEqual(feel.sounds, [], "sin cambios en el tablero no suena");
+
+  game = playingGame({ boardState: { cells: ["O", "", "", "", "", "", "", "", ""], done: false, winner: null } });
+  await controller.refresh();
+  assert.deepStrictEqual(feel.sounds, ["move"]);
+
+  game = playingGame({ status: "FINISHED", boardState: { cells: ["O", "O", "O", "X", "X", "", "", "", ""], done: true, winner: "O" } });
+  await controller.refresh();
+  assert.deepStrictEqual(feel.results.map((r) => r.outcome), ["lose"]);
+});
+
+test("sin window.gameFeel el modo online funciona igual", async () => {
+  const finished = playingGame({ status: "FINISHED", boardState: { cells: new Array(9).fill("X"), done: true, winner: "X" } });
+  const { mp } = makeMultiplayer({ getGame: async () => finished });
+  const { controller, board } = load({ mp });
+  await controller.create();
+  assert.strictEqual(board.renders.at(-1).options.statusText, "¡Has ganado!");
+});

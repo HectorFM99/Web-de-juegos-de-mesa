@@ -76,7 +76,7 @@ test("checkers: moving to an empty diagonal passes the turn to black", () => {
 
   assert.strictEqual(dom.status.textContent, "Turno de negras");
   assert.strictEqual(hasPiece(42), false, "origin is empty");
-  assert.strictEqual(pieceClass(33), "checker-piece ");
+  assert.strictEqual(pieceClass(33), "checker-piece  arrived", "a red man, animated as it lands");
 });
 
 test("checkers: clicking an empty square without a selection keeps the turn with red", () => {

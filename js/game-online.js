@@ -78,6 +78,35 @@ function statusText(game, config) {
   return 'Partida cancelada.';
 }
 
+/** Motivo del final en ajedrez, para el subtítulo de la ventana de resultado. */
+const END_REASONS = {
+  checkmate: 'Jaque mate',
+  stalemate: 'Tablas por rey ahogado',
+  insufficient: 'Tablas por material insuficiente',
+  fifty: 'Tablas por la regla de los 50 movimientos',
+};
+
+/**
+ * Resultado de una partida terminada para la ventana de fin: { outcome, title, subtitle }.
+ * Devuelve null si no hay nada que celebrar (cancelada, o el abandono fue tuyo).
+ */
+function resultFor(game, config) {
+  const board = game.boardState || {};
+  const myPiece = config.pieces[game.myIndex];
+  const reason = END_REASONS[board.reason];
+  if (board.winner) {
+    return board.winner === myPiece
+      ? { outcome: 'win', title: '¡Has ganado!', subtitle: reason ?? '¡Enhorabuena!' }
+      : { outcome: 'lose', title: 'Has perdido', subtitle: reason ? `${reason}. ¡A por la revancha!` : '¡A por la revancha!' };
+  }
+  if (board.done) return { outcome: 'draw', title: 'Empate', subtitle: reason ?? 'Nadie gana esta vez' };
+  if (game.winnerId) {
+    const myId = game.players?.[game.myIndex === 0 ? 'player1' : 'player2']?.id;
+    if (game.winnerId === myId) return { outcome: 'win', title: '¡Has ganado!', subtitle: 'Tu rival abandonó la partida' };
+  }
+  return null;
+}
+
 function playersText(game) {
   const p1 = game.players?.player1?.username || '—';
   const p2 = game.players?.player2?.username || 'esperando…';
@@ -122,7 +151,8 @@ function initOnline({ searchIntervalMs = SEARCH_INTERVAL_MS } = {}) {
   if (!config || !mp || !boardApi || !el.panel) return null;
 
   const resetButton = document.getElementById('reset');
-  const session = { gameId: null, game: null, subscription: null, busy: false };
+  const session = { gameId: null, game: null, subscription: null, busy: false, boardKey: null, resultShown: null };
+  const feel = () => window.gameFeel;
   const search = { gameId: null, subscription: null, timer: null, active: false };
 
   function showError(message = '') {
@@ -153,6 +183,29 @@ function initOnline({ searchIntervalMs = SEARCH_INTERVAL_MS } = {}) {
     const finished = game.status === 'FINISHED';
     el.leave.textContent = finished ? 'Volver al lobby' : 'Salir de la partida';
     if (el.copy) el.copy.hidden = finished;
+    giveFeedback(game, finished);
+  }
+
+  /** Sonido cuando cambia el tablero y ventana de resultado al terminar (una vez por partida). */
+  function giveFeedback(game, finished) {
+    const boardKey = JSON.stringify(game.boardState?.cells ?? null);
+    if (session.boardKey !== null && boardKey !== session.boardKey && !finished) feel()?.play?.('move');
+    session.boardKey = boardKey;
+    if (!finished || session.resultShown === session.gameId) return;
+    session.resultShown = session.gameId;
+    const result = resultFor(game, config);
+    if (!result) return;
+    feel()?.showResult?.({
+      ...result,
+      primaryLabel: 'Buscar otra partida',
+      onPrimary: () => void playAgain(),
+    });
+  }
+
+  /** Vuelve al lobby y busca rival en el mismo juego. */
+  async function playAgain() {
+    await leave();
+    await startSearch();
   }
 
   async function refresh() {
@@ -197,6 +250,7 @@ function initOnline({ searchIntervalMs = SEARCH_INTERVAL_MS } = {}) {
 
   async function start(gameId, { announce = false } = {}) {
     session.gameId = gameId;
+    session.boardKey = null;
     session.subscription = mp.subscribe(gameId, (kind) => void (kind === 'chat' ? loadChat() : refresh()));
     if (announce) session.subscription.notify('game');
     el.code.textContent = gameId;
@@ -313,7 +367,7 @@ function initOnline({ searchIntervalMs = SEARCH_INTERVAL_MS } = {}) {
       }
     }
     subscription?.stop();
-    Object.assign(session, { gameId: null, game: null, subscription: null, busy: false });
+    Object.assign(session, { gameId: null, game: null, subscription: null, busy: false, boardKey: null });
     el.messages.replaceChildren();
     el.code.textContent = '';
     setView('lobby');
@@ -389,5 +443,5 @@ if (typeof document !== 'undefined') {
 
 /* global module */
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { initOnline, statusText, playersText, chatMessageElement, ONLINE_GAMES, SEARCH_INTERVAL_MS };
+  module.exports = { initOnline, statusText, resultFor, playersText, chatMessageElement, ONLINE_GAMES, SEARCH_INTERVAL_MS };
 }

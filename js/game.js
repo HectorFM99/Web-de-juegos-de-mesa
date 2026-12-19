@@ -51,6 +51,34 @@ if (resetButton) {
   resetButton.addEventListener("click", reset);
 }
 
+// --- Game feeling (js/game-feel.js): sonidos y ventana de resultado ---------
+
+function gameFeel() {
+  return typeof window === "undefined" ? undefined : window.gameFeel;
+}
+
+function playSound(name) {
+  gameFeel()?.play?.(name);
+}
+
+/** Ventana de fin de partida local: "Revancha" empieza otra. */
+function celebrate(outcome, title, subtitle = "") {
+  gameFeel()?.showResult?.({ outcome, title, subtitle, primaryLabel: "Revancha", onPrimary: reset });
+}
+
+/** Marca con `.winning` las casillas de la línea ganadora. */
+function markWinning(cellsToMark) {
+  cellsToMark.forEach((cell) => cell?.classList.add("winning"));
+}
+
+/** Reinicia una animación CSS: quita la clase y la vuelve a poner en el siguiente render. */
+function animate(element, className) {
+  element.classList.remove(className);
+  // Leer offsetWidth fuerza al navegador a "olvidar" la animación anterior.
+  void element.offsetWidth;
+  element.classList.add(className);
+}
+
 function winnerLine(cells, size, length, row, column, player, directions) {
   return directions.some(([dr, dc]) => {
     let total = 1;
@@ -74,6 +102,39 @@ function winnerLine(cells, size, length, row, column, player, directions) {
   });
 }
 
+/**
+ * Casillas [fila, columna] de la línea de `length` fichas de `player` que pasa
+ * por (row, column), o [] si no hay. Misma búsqueda que `winnerLine`.
+ */
+function winningCells(cells, rows, columns, length, row, column, player) {
+  for (const [dr, dc] of LINE_DIRECTIONS) {
+    const line = [[row, column]];
+    for (const sign of [-1, 1]) {
+      let r = row + dr * sign;
+      let c = column + dc * sign;
+      while (r >= 0 && r < rows && c >= 0 && c < columns && cells[r][c] === player) {
+        line.push([r, c]);
+        r += dr * sign;
+        c += dc * sign;
+      }
+    }
+    if (line.length >= length) return line;
+  }
+  return [];
+}
+
+/** Primera línea ganadora de `player` en todo el tablero (para los tableros online). */
+function findWinningLine(cells, rows, columns, length, player) {
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      if (cells[r][c] !== player) continue;
+      const line = winningCells(cells, rows, columns, length, r, c, player);
+      if (line.length) return line;
+    }
+  }
+  return [];
+}
+
 function startTicTacToe() {
   state = { cells: new Array(9).fill(""), turn: "X", done: false };
   board.replaceChildren();
@@ -85,6 +146,8 @@ function startTicTacToe() {
       if (state.done || state.cells[index]) return;
       state.cells[index] = state.turn;
       cell.textContent = state.turn;
+      animate(cell, "placed");
+      playSound("move");
       const row = Math.floor(index / 3);
       const column = index % 3;
       const directions = LINE_DIRECTIONS;
@@ -98,9 +161,12 @@ function startTicTacToe() {
       ) {
         state.done = true;
         setStatus(`¡${state.turn} gana la partida!`);
+        markWinning(winningCells(grid, 3, 3, 3, row, column, state.turn).map(([r, c]) => board.children[r * 3 + c]));
+        celebrate("win", `¡Gana ${state.turn}!`, "Tres en raya");
       } else if (state.cells.every(Boolean)) {
         state.done = true;
         setStatus("Empate. ¡Una revancha!");
+        celebrate("draw", "Empate", "Nadie ha hecho tres en raya");
       } else {
         state.turn = state.turn === "X" ? "O" : "X";
         setStatus(`Turno de ${state.turn}`);
@@ -130,14 +196,20 @@ function startConnectFour() {
         if (row < 0) return;
         state.cells[row][c] = state.turn;
         cellAt(row, c).classList.add(state.turn);
+        dropPiece(cellAt(row, c), row);
+        playSound("move");
         if (
           winnerLine(state.cells, 6, 4, row, c, state.turn, LINE_DIRECTIONS)
         ) {
           state.done = true;
-          setStatus(`¡Ganan ${state.turn === "red" ? "rojas" : "amarillas"}!`);
+          const winners = state.turn === "red" ? "rojas" : "amarillas";
+          setStatus(`¡Ganan ${winners}!`);
+          markWinning(winningCells(state.cells, 6, 7, 4, row, c, state.turn).map(([r, col]) => cellAt(r, col)));
+          celebrate("win", `¡Ganan ${winners}!`, "Cuatro en línea");
         } else if (state.cells.every((line) => line.every(Boolean))) {
           state.done = true;
           setStatus("Empate. ¡A por la revancha!");
+          celebrate("draw", "Empate", "El tablero se ha llenado");
         } else {
           state.turn = state.turn === "red" ? "yellow" : "red";
           setStatus(`Turno de ${state.turn === "red" ? "rojas" : "amarillas"}`);
@@ -149,6 +221,12 @@ function startConnectFour() {
     return board.children[row * 7 + column];
   }
   setStatus("Turno de rojas");
+}
+
+/** La ficha de Conecta 4 cae desde arriba: la distancia depende de la fila. */
+function dropPiece(cell, row) {
+  cell.style?.setProperty?.("--drop-rows", String(row + 1));
+  animate(cell, "dropping");
 }
 
 function startMemory() {
@@ -198,10 +276,12 @@ function handleMemoryMatch(first, second, totalLength) {
   board.children[first].classList.add("matched");
   board.children[second].classList.add("matched");
   state.open = [];
+  playSound("move");
   if (state.matched.size === totalLength) {
     setStatus(
       `¡Todas las parejas! Lo lograste en ${state.moves} intentos.`,
     );
+    celebrate("win", "¡Lo lograste!", `Todas las parejas en ${state.moves} intentos`);
   } else {
     setStatus(
       `Parejas encontradas: ${state.matched.size / 2} de 8 · ` +
@@ -322,12 +402,14 @@ function renderCheckers() {
       const token = document.createElement("span");
       const side = piece.side === "black" ? "black" : "";
       const king = piece.king ? " king" : "";
-      token.className = `checker-piece ${side}${king}`;
+      const arrived = state.arrived === index ? " arrived" : "";
+      token.className = `checker-piece ${side}${king}${arrived}`;
       cell.append(token);
     }
     cell.addEventListener("click", () => clickCheckers(index));
     board.append(cell);
   });
+  state.arrived = null; // solo se anima una vez
 }
 
 function finishCheckerTurn(moving) {
@@ -338,7 +420,9 @@ function finishCheckerTurn(moving) {
   );
   if (!opponentCanMove) {
     state.done = true;
-    setStatus(`¡Ganan ${moving.side === "red" ? "rojas" : "negras"}!`);
+    const winners = moving.side === "red" ? "rojas" : "negras";
+    setStatus(`¡Ganan ${winners}!`);
+    celebrate("win", `¡Ganan ${winners}!`, "El rival se ha quedado sin movimientos");
   } else {
     setStatus(`Turno de ${state.turn === "red" ? "rojas" : "negras"}`);
   }
@@ -349,6 +433,8 @@ function applyCheckerMove(index, move) {
   const moving = state.cells[state.selected];
   state.cells[index] = moving;
   state.cells[state.selected] = null;
+  state.arrived = index;
+  playSound("move");
   if (move.take !== undefined) state.cells[move.take] = null;
   const reachesEnd =
     (moving.side === "red" && index < BOARD_SIZE) ||
@@ -693,9 +779,9 @@ function chessSquareClass(index, { selected, targets, lastMove, checkedKing }) {
   return className;
 }
 
-function chessPieceElement(piece) {
+function chessPieceElement(piece, arrived = false) {
   const token = document.createElement("span");
-  token.className = `chess-piece${piece === piece.toLowerCase() ? " black" : ""}`;
+  token.className = `chess-piece${piece === piece.toLowerCase() ? " black" : ""}${arrived ? " arrived" : ""}`;
   token.textContent = CHESS_GLYPHS[piece];
   return token;
 }
@@ -715,10 +801,11 @@ function renderChess() {
   state.cells.forEach((piece, index) => {
     const cell = document.createElement("button");
     cell.className = chessSquareClass(index, marks);
-    if (piece) cell.append(chessPieceElement(piece));
+    if (piece) cell.append(chessPieceElement(piece, state.arrived === index));
     cell.addEventListener("click", () => clickChess(index));
     board.append(cell);
   });
+  state.arrived = null; // solo se anima una vez
 }
 
 function chessTurnText() {
@@ -744,13 +831,19 @@ function finishChessTurn(moving) {
   if (reason === "checkmate") {
     state.done = true;
     setStatus(`¡Jaque mate! Ganan ${CHESS_SIDE_LABELS[side]}`);
+    celebrate("win", "¡Jaque mate!", `Ganan ${CHESS_SIDE_LABELS[side]}`);
   } else if (reason) {
     state.done = true;
     setStatus(`Tablas: ${CHESS_END_TEXT[reason]}`);
+    celebrate("draw", "Tablas", capitalize(CHESS_END_TEXT[reason]));
   } else {
     state.turn = rival;
     setStatus(chessTurnText());
   }
+}
+
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function applyChessMove(index, promotion = "q") {
@@ -758,6 +851,8 @@ function applyChessMove(index, promotion = "q") {
   const moving = state.cells[from];
   Object.assign(state, chessMakeMove(state, from, index, promotion));
   state.lastMove = { from, to: index };
+  state.arrived = index;
+  playSound("move");
   finishChessTurn(moving);
 }
 
@@ -1019,8 +1114,11 @@ function moveToFoundation(index) {
     const moved = removeSelected();
     foundation.push(Array.isArray(moved) ? moved[0] : moved);
     state.selected = null;
-    if (state.foundations.every((pile) => pile.length === 13))
+    playSound("move");
+    if (state.foundations.every((pile) => pile.length === 13)) {
       setStatus("¡Solitario completado!");
+      celebrate("win", "¡Solitario completado!", "Todas las cartas en sus bases");
+    }
   }
 }
 
@@ -1032,12 +1130,33 @@ reset();
  * llama a `onMove(casilla | columna)` y el servidor decide si la jugada vale.
  */
 
+/**
+ * Celdas del último tablero online pintado, por juego. Sirven para animar solo
+ * la pieza nueva y no todo el tablero cada vez que se refresca.
+ */
+const previousOnlineCells = {};
+
+/** ¿La casilla `index` acaba de cambiar respecto al tablero anterior de `key`? */
+function isNewPiece(key, index, content) {
+  const previous = previousOnlineCells[key];
+  return Boolean(previous && content && JSON.stringify(previous[index]) !== JSON.stringify(content));
+}
+
+function rememberOnlineCells(key, cells) {
+  previousOnlineCells[key] = JSON.parse(JSON.stringify(cells));
+}
+
 function renderTicTacToe(boardState, { canPlay = false, onMove, statusText } = {}) {
   if (!board || !boardState) return;
   board.replaceChildren();
+  const grid = [boardState.cells.slice(0, 3), boardState.cells.slice(3, 6), boardState.cells.slice(6, 9)];
+  const line = boardState.winner ? findWinningLine(grid, 3, 3, 3, boardState.winner) : [];
+  const winning = new Set(line.map(([r, c]) => r * 3 + c));
   boardState.cells.forEach((cell, index) => {
     const btn = document.createElement("button");
     btn.className = "tic-cell";
+    if (isNewPiece("tic", index, cell)) btn.classList.add("placed");
+    if (winning.has(index)) btn.classList.add("winning");
     btn.setAttribute("aria-label", `Casilla ${index + 1}`);
     btn.textContent = cell;
     btn.disabled = !canPlay || Boolean(cell);
@@ -1046,18 +1165,24 @@ function renderTicTacToe(boardState, { canPlay = false, onMove, statusText } = {
     });
     board.append(btn);
   });
+  rememberOnlineCells("tic", boardState.cells);
   if (statusText) setStatus(statusText);
 }
 
 function renderConnectFour(boardState, { canPlay = false, onMove, statusText } = {}) {
   if (!board || !boardState) return;
   board.replaceChildren();
+  const flat = boardState.cells.flat();
+  const winningLine = boardState.winner ? findWinningLine(boardState.cells, 6, 7, 4, boardState.winner) : [];
+  const winning = new Set(winningLine.map(([r, c]) => r * 7 + c));
   boardState.cells.forEach((line, r) =>
     line.forEach((content, c) => {
       const cell = document.createElement("button");
       cell.className = "connect-cell";
       cell.setAttribute("aria-label", `Columna ${c + 1}, fila ${r + 1}`);
       if (content) cell.classList.add(content);
+      if (isNewPiece("connect", r * 7 + c, content)) dropPiece(cell, r);
+      if (winning.has(r * 7 + c)) cell.classList.add("winning");
       cell.disabled = !canPlay || Boolean(boardState.cells[0][c]);
       cell.addEventListener("click", () => {
         if (canPlay && !boardState.cells[0][c]) onMove?.(c);
@@ -1065,6 +1190,7 @@ function renderConnectFour(boardState, { canPlay = false, onMove, statusText } =
       board.append(cell);
     }),
   );
+  rememberOnlineCells("connect", flat);
   if (statusText) setStatus(statusText);
 }
 
@@ -1133,7 +1259,8 @@ function renderCheckersOnline(boardState, { canPlay = false, onMove, statusText,
       const token = document.createElement("span");
       const side = piece.side === "black" ? "black" : "";
       const king = piece.king ? " king" : "";
-      token.className = `checker-piece ${side}${king}`;
+      const arrived = isNewPiece("checkers", index, piece) ? " arrived" : "";
+      token.className = `checker-piece ${side}${king}${arrived}`;
       cell.append(token);
     }
     cell.addEventListener("click", () => {
@@ -1152,6 +1279,7 @@ function renderCheckersOnline(boardState, { canPlay = false, onMove, statusText,
     });
     board.append(cell);
   });
+  rememberOnlineCells("checkers", boardState.cells);
   if (statusText) {
     const chaining = canPlay && chainFrom !== null;
     setStatus(chaining ? "¡Sigue capturando con esa ficha!" : statusText);
@@ -1195,7 +1323,7 @@ function renderChessOnline(boardState, { canPlay = false, onMove, statusText, my
     cell.className = chessSquareClass(index, marks);
     cell.setAttribute("aria-label", `${"abcdefgh"[c]}${BOARD_SIZE - r}`);
     cell.disabled = !canPlay;
-    if (piece) cell.append(chessPieceElement(piece));
+    if (piece) cell.append(chessPieceElement(piece, isNewPiece("chess", index, piece)));
     cell.addEventListener("click", () => {
       if (!canPlay) return;
       if (onlineChessSelected !== null && marks.targets.includes(index)) {
@@ -1216,6 +1344,7 @@ function renderChessOnline(boardState, { canPlay = false, onMove, statusText, my
     });
     board.append(cell);
   });
+  rememberOnlineCells("chess", boardState.cells);
   if (statusText) setStatus(chessOnlineStatus(boardState, statusText, canPlay));
 }
 
@@ -1285,5 +1414,9 @@ if (typeof module !== "undefined" && module.exports) {
     renderCheckersOnline,
     onlineCheckerMoves,
     renderChessOnline,
+    winningCells,
+    findWinningLine,
+    celebrate,
+    playSound,
   };
 }
