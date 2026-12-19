@@ -1,6 +1,6 @@
 # Multijugador online — Setup y pruebas
 
-Tres en raya y Conecta 4 se pueden jugar online entre dos cuentas, con chat: con un código que se comparte o con **Buscar rival** (matchmaking). Cada cuenta tiene un perfil con su foto y sus victorias, derrotas y empates por juego.
+Tres en raya, Conecta 4 y Damas se pueden jugar online entre dos cuentas, con chat: con un código que se comparte o con **Buscar rival** (matchmaking). Cada cuenta tiene un perfil con su foto y sus victorias, derrotas y empates por juego.
 
 ## Arquitectura
 
@@ -123,7 +123,7 @@ docker compose up frontend           # http://localhost:8079 (con la CSP real de
 6. En **Mi perfil** (icono de la cabecera) deben verse las victorias, derrotas y empates de cada juego. Sube una foto: aparece también en el icono.
 7. En la consola no debe haber errores de CSP. En *Network → WS* debe verse el WebSocket de Supabase.
 
-Repetid con *Conecta 4*.
+Repetid con *Conecta 4* y con *Damas* (en damas: pulsa una ficha tuya y luego la casilla marcada; si puedes capturar es obligatorio y, si la ficha puede seguir capturando, el turno sigue siendo tuyo).
 
 ## API
 
@@ -131,14 +131,14 @@ Todas requieren `Authorization: Bearer <token>`.
 
 | Método | Ruta | Cuerpo |
 |---|---|---|
-| POST | `/games` | `{ gameType: 'TIC_TAC_TOE' \| 'CONNECT_FOUR' }` |
+| POST | `/games` | `{ gameType: 'TIC_TAC_TOE' \| 'CONNECT_FOUR' \| 'CHECKERS' }` |
 | POST | `/games/:id/join` | — |
 | GET | `/games/:id` | — (`myIndex`, `isMyTurn`, `boardState`, `winnerId`, `players`). 410 si terminó, salvo `?final=1` |
-| POST | `/games/move` | `{ gameId, position }` |
+| POST | `/games/move` | `{ gameId, position, from? }` (`from`: casilla de origen, solo damas) |
 | PATCH | `/games/:id/resign` | — |
 | GET | `/games` | — (partidas en juego del usuario) |
 | POST | `/games/matchmaking` | `{ gameType, waitingGameId? }` → `{ gameId, status, matched }` |
-| GET | `/games/stats` | — (`{ TIC_TAC_TOE: { wins, losses, draws }, CONNECT_FOUR: {…} }`) |
+| GET | `/games/stats` | — (`{ TIC_TAC_TOE: { wins, losses, draws }, CONNECT_FOUR: {…}, CHECKERS: {…} }`) |
 | GET | `/users/me` | — (perfil con `avatar`) |
 | PUT | `/users/me/avatar` | `{ avatar: 'data:image/webp;base64,…' }` (PNG/JPEG/WebP, máx. 90 000 caracteres) |
 | DELETE | `/users/me/avatar` | — |

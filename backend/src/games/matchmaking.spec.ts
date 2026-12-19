@@ -216,15 +216,18 @@ test('getStats cuenta victorias, derrotas y empates por juego', async () => {
     finished('CONNECT_FOUR', 1, 3, 3), // derrota
     finished('CONNECT_FOUR', 1, null, null, false), // cancelada sin rival: no cuenta
     finished('CONNECT_FOUR', 1, 3, null, false), // abandono antiguo sin ganador: no cuenta
+    finished('CHECKERS', 2, 1, 1), // victoria en damas
     finished('TIC_TAC_TOE', 2, 3, 2), // no es mía
     { gameType: 'TIC_TAC_TOE', status: GameStatus.PLAYING, player1Id: 1, player2Id: 2, winnerId: null, boardState: { done: false } },
   ]);
   assert.deepStrictEqual(await db.service.getStats(1), {
     TIC_TAC_TOE: { wins: 2, losses: 1, draws: 1 },
     CONNECT_FOUR: { wins: 0, losses: 1, draws: 0 },
+    CHECKERS: { wins: 1, losses: 0, draws: 0 },
   });
   assert.deepStrictEqual(await db.service.getStats(42), {
     TIC_TAC_TOE: { wins: 0, losses: 0, draws: 0 },
     CONNECT_FOUR: { wins: 0, losses: 0, draws: 0 },
+    CHECKERS: { wins: 0, losses: 0, draws: 0 },
   });
 });

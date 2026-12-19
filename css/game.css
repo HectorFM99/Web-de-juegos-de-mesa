@@ -380,7 +380,7 @@ h1 {
 
 }
 
-/* --- Modo online (Tres en raya y Conecta 4) --- */
+/* --- Modo online (Tres en raya, Conecta 4 y Damas) --- */
 .game-layout {
   display: flex;
   flex-wrap: wrap;

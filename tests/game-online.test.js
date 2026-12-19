@@ -129,6 +129,7 @@ function makeBoardApi() {
   const api = {
     renderTicTacToe: (board, options) => renders.push({ type: "tic", board, options }),
     renderConnectFour: (board, options) => renders.push({ type: "c4", board, options }),
+    renderCheckersOnline: (board, options) => renders.push({ type: "checkers", board, options }),
     reset: () => resets++,
   };
   return { api, renders, resets: () => resets };
@@ -263,6 +264,38 @@ test("Conecta 4 crea partidas CONNECT_FOUR y usa su render", async () => {
   await controller.create();
   assert.deepStrictEqual(calls.createGame, [["CONNECT_FOUR"]]);
   assert.strictEqual(board.renders.at(-1).type, "c4");
+});
+
+test("Damas crea partidas CHECKERS, usa su render y envía origen y destino", async () => {
+  const { mp, calls } = makeMultiplayer();
+  const { board, controller } = load({ mp, game: "checkers" });
+  await controller.create();
+  assert.deepStrictEqual(calls.createGame, [["CHECKERS"]]);
+  const render = board.renders.at(-1);
+  assert.strictEqual(render.type, "checkers");
+  assert.strictEqual(render.options.myPiece, "red");
+  render.options.onMove(33, 40);
+  await flush();
+  await flush();
+  assert.deepStrictEqual(calls.submitMove, [[GAME_ID, 33, 40]]);
+  const checkers = load({ mp: makeMultiplayer().mp, game: "checkers" }).mod.ONLINE_GAMES.checkers;
+  assert.strictEqual(
+    load({ mp: makeMultiplayer().mp }).mod.statusText({ status: "PLAYING", isMyTurn: true, myIndex: 1, boardState: {} }, checkers),
+    "Tu turno (juegas con negras)",
+  );
+});
+
+test("Damas busca rival con matchmaking como los demás juegos", async () => {
+  const { mp, calls } = makeMultiplayer({
+    findMatch: async (...args) => {
+      (calls.findMatch ??= []).push(args);
+      return { gameId: GAME_ID, matched: true, status: "PLAYING" };
+    },
+  });
+  const { controller } = load({ mp, game: "checkers" });
+  await controller.startSearch();
+  assert.deepStrictEqual(calls.findMatch[0], ["CHECKERS", null]);
+  assert.strictEqual(controller.session.gameId, GAME_ID);
 });
 
 test("los errores se muestran en el panel", async () => {

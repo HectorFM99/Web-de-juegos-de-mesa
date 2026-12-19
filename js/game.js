@@ -816,7 +816,7 @@ function moveToFoundation(index) {
 reset();
 
 /**
- * Render de partidas online (Tres en raya y Conecta 4).
+ * Render de partidas online (Tres en raya, Conecta 4 y Damas).
  * Solo pintan el tablero que envía el servidor: no cambian el estado. El clic
  * llama a `onMove(casilla | columna)` y el servidor decide si la jugada vale.
  */
@@ -857,9 +857,99 @@ function renderConnectFour(boardState, { canPlay = false, onMove, statusText } =
   if (statusText) setStatus(statusText);
 }
 
+/**
+ * Jugadas legales de damas sobre un tablero del servidor. Es la misma regla que
+ * aplica el backend (captura obligatoria y cadena con `chainFrom`); aquí solo
+ * sirve para marcar las casillas posibles: quien decide es el servidor.
+ */
+function onlineCheckerMoves(cells, side, chainFrom = null) {
+  const movesFor = (index) => {
+    const piece = cells[index];
+    const row = Math.floor(index / BOARD_SIZE);
+    const col = index % BOARD_SIZE;
+    const rowSteps = piece.king ? CHECKERS_DIRECTIONS : [piece.side === "red" ? -1 : 1];
+    const moves = [];
+    for (const dr of rowSteps) {
+      for (const dc of [-1, 1]) {
+        const r = row + dr;
+        const c = col + dc;
+        if (!isOnBoard(r, c)) continue;
+        const target = cells[boardIndex(r, c)];
+        if (!target) {
+          moves.push({ from: index, to: boardIndex(r, c) });
+        } else if (target.side !== piece.side && isOnBoard(r + dr, c + dc) && !cells[boardIndex(r + dr, c + dc)]) {
+          moves.push({ from: index, to: boardIndex(r + dr, c + dc), take: boardIndex(r, c) });
+        }
+      }
+    }
+    return moves;
+  };
+  if (chainFrom !== null && chainFrom !== undefined) {
+    return cells[chainFrom] ? movesFor(chainFrom).filter((move) => move.take !== undefined) : [];
+  }
+  const all = cells.flatMap((piece, index) => (piece?.side === side ? movesFor(index) : []));
+  const captures = all.filter((move) => move.take !== undefined);
+  return captures.length ? captures : all;
+}
+
+/** Ficha seleccionada en la partida online de damas (solo vive en el navegador). */
+let onlineCheckersSelected = null;
+
+function renderCheckersOnline(boardState, { canPlay = false, onMove, statusText, myPiece = "red" } = {}) {
+  if (!board || !boardState) return;
+  const chainFrom = boardState.chainFrom ?? null;
+  const legal = canPlay ? onlineCheckerMoves(boardState.cells, myPiece, chainFrom) : [];
+  if (chainFrom !== null && canPlay) onlineCheckersSelected = chainFrom;
+  if (!legal.some((move) => move.from === onlineCheckersSelected)) onlineCheckersSelected = null;
+  const targets = legal.filter((move) => move.from === onlineCheckersSelected).map((move) => move.to);
+
+  board.replaceChildren();
+  // Cada jugador ve sus fichas abajo: las negras ven el tablero girado.
+  const order = boardState.cells.map((_, index) => index);
+  if (myPiece === "black") order.reverse();
+  order.forEach((index) => {
+    const piece = boardState.cells[index];
+    const cell = document.createElement("button");
+    const r = Math.floor(index / BOARD_SIZE);
+    const c = index % BOARD_SIZE;
+    const color = (r + c) % 2 ? "dark" : "light";
+    const selected = onlineCheckersSelected === index ? " selected" : "";
+    const possible = targets.includes(index) ? " possible" : "";
+    cell.className = `square ${color}${selected}${possible}`;
+    cell.setAttribute("aria-label", `Fila ${r + 1}, columna ${c + 1}`);
+    cell.disabled = !canPlay;
+    if (piece) {
+      const token = document.createElement("span");
+      const side = piece.side === "black" ? "black" : "";
+      const king = piece.king ? " king" : "";
+      token.className = `checker-piece ${side}${king}`;
+      cell.append(token);
+    }
+    cell.addEventListener("click", () => {
+      if (!canPlay) return;
+      if (onlineCheckersSelected !== null && targets.includes(index)) {
+        const from = onlineCheckersSelected;
+        onlineCheckersSelected = null;
+        onMove?.(index, from);
+        return;
+      }
+      // En plena cadena no se puede cambiar de ficha.
+      if (chainFrom === null) {
+        onlineCheckersSelected = legal.some((move) => move.from === index) ? index : null;
+      }
+      renderCheckersOnline(boardState, { canPlay, onMove, statusText, myPiece });
+    });
+    board.append(cell);
+  });
+  if (statusText) {
+    const chaining = canPlay && chainFrom !== null;
+    setStatus(chaining ? "¡Sigue capturando con esa ficha!" : statusText);
+  }
+}
+
 // API para el modo online (js/game-online.js) en el navegador.
 if (typeof window !== "undefined") {
-  window.sobremesaBoard = { renderTicTacToe, renderConnectFour, reset, setStatus };
+  window.sobremesaBoard = { renderTicTacToe, renderConnectFour, renderCheckersOnline, reset, setStatus };
 }
 
 /* global module */
@@ -903,5 +993,7 @@ if (typeof module !== "undefined" && module.exports) {
     getState: () => state,
     renderTicTacToe,
     renderConnectFour,
+    renderCheckersOnline,
+    onlineCheckerMoves,
   };
 }

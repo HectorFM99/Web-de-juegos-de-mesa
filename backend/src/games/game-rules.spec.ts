@@ -3,7 +3,11 @@ import * as assert from 'node:assert';
 import { BadRequestException } from '@nestjs/common';
 import {
   applyMove,
+  CheckerPiece,
+  CheckersBoard,
   ConnectFourBoard,
+  legalCheckerMoves,
+  turnIndex,
   hasLine,
   initialBoard,
   isOnlineGameType,
@@ -122,4 +126,90 @@ test('hasLine cuenta fichas en ambos sentidos', () => {
   ];
   assert.strictEqual(hasLine(grid, 1, 1, 'X', 3), true);
   assert.strictEqual(hasLine(grid, 1, 1, 'O', 2), false);
+});
+
+// --- Damas ---
+
+const red = (king = false): CheckerPiece => ({ side: 'red', king });
+const black = (king = false): CheckerPiece => ({ side: 'black', king });
+
+/** Tablero de damas vacío con las fichas indicadas ({ casilla: ficha }). */
+function checkers(pieces: Record<number, CheckerPiece>, turn = 'red'): CheckersBoard {
+  const cells: Array<CheckerPiece | null> = new Array(64).fill(null);
+  for (const [index, piece] of Object.entries(pieces)) cells[Number(index)] = piece;
+  return { cells, turn, done: false, winner: null, chainFrom: null };
+}
+
+test('isOnlineGameType acepta damas', () => {
+  assert.strictEqual(isOnlineGameType('CHECKERS'), true);
+});
+
+test('Damas: tablero inicial con 12 fichas por bando y turno de rojas', () => {
+  const board = initialBoard('CHECKERS') as CheckersBoard;
+  assert.strictEqual(board.cells.length, 64);
+  assert.strictEqual(board.cells.filter((c) => c?.side === 'black').length, 12);
+  assert.strictEqual(board.cells.filter((c) => c?.side === 'red').length, 12);
+  assert.deepStrictEqual(board.cells[1], black());
+  assert.deepStrictEqual(board.cells[40], red());
+  assert.strictEqual(board.cells[0], null);
+  assert.strictEqual(board.turn, 'red');
+  assert.strictEqual(board.chainFrom, null);
+});
+
+test('Damas: movimiento simple en diagonal y pasa el turno', () => {
+  const start = initialBoard('CHECKERS') as CheckersBoard;
+  const next = applyMove('CHECKERS', start, 33, 0, 40) as CheckersBoard;
+  assert.strictEqual(next.cells[40], null);
+  assert.deepStrictEqual(next.cells[33], red());
+  assert.strictEqual(next.turn, 'black');
+  assert.strictEqual(turnIndex('CHECKERS', next), 1);
+  assert.deepStrictEqual(start.cells[40], red(), 'no modifica el tablero original');
+});
+
+test('Damas: rechaza jugadas inválidas', () => {
+  const start = initialBoard('CHECKERS');
+  assert.throws(() => applyMove('CHECKERS', start, 33, 0), /casilla de origen/);
+  assert.throws(() => applyMove('CHECKERS', start, 33, 0, 64), /fuera del tablero/);
+  assert.throws(() => applyMove('CHECKERS', start, 24, 0, 17), /no hay una ficha tuya/);
+  assert.throws(() => applyMove('CHECKERS', start, 32, 0, 40), /Movimiento no válido/); // recto
+  assert.throws(() => applyMove('CHECKERS', start, 49, 0, 40), /Movimiento no válido/); // ocupada / atrás
+});
+
+test('Damas: capturar es obligatorio', () => {
+  const board = checkers({ 45: red(), 36: black(), 47: red(), 0: black() });
+  assert.deepStrictEqual(legalCheckerMoves(board.cells, 'red'), [{ from: 45, to: 27, take: 36 }]);
+  assert.throws(() => applyMove('CHECKERS', board, 38, 0, 47), /obligatorio/);
+  const after = applyMove('CHECKERS', board, 27, 0, 45) as CheckersBoard;
+  assert.strictEqual(after.cells[36], null);
+  assert.strictEqual(after.turn, 'black');
+});
+
+test('Damas: la captura en cadena mantiene el turno y obliga a seguir con la misma ficha', () => {
+  const board = checkers({ 45: red(), 36: black(), 20: black(), 47: red(), 38: black(), 0: black() });
+  const mid = applyMove('CHECKERS', board, 27, 0, 45) as CheckersBoard;
+  assert.strictEqual(mid.turn, 'red');
+  assert.strictEqual(mid.chainFrom, 27);
+  assert.strictEqual(turnIndex('CHECKERS', mid), 0);
+  assert.throws(() => applyMove('CHECKERS', mid, 29, 0, 47), /misma ficha/);
+  const end = applyMove('CHECKERS', mid, 13, 0, 27) as CheckersBoard;
+  assert.strictEqual(end.cells[20], null);
+  assert.strictEqual(end.chainFrom, null);
+  assert.strictEqual(end.turn, 'black');
+});
+
+test('Damas: corona al llegar a la última fila y la dama mueve hacia atrás', () => {
+  const board = checkers({ 10: red(), 51: black() });
+  const crowned = applyMove('CHECKERS', board, 3, 0, 10) as CheckersBoard;
+  assert.deepStrictEqual(crowned.cells[3], red(true));
+  const blackMoved = applyMove('CHECKERS', crowned, 58, 1, 51) as CheckersBoard;
+  const back = applyMove('CHECKERS', blackMoved, 12, 0, 3) as CheckersBoard;
+  assert.deepStrictEqual(back.cells[12], red(true));
+});
+
+test('Damas: gana quien deja al rival sin movimientos', () => {
+  const board = checkers({ 45: red(), 36: black() });
+  const end = applyMove('CHECKERS', board, 27, 0, 45) as CheckersBoard;
+  assert.strictEqual(end.done, true);
+  assert.strictEqual(end.winner, 'red');
+  assert.throws(() => applyMove('CHECKERS', end, 18, 1, 27), /ya terminó/);
 });

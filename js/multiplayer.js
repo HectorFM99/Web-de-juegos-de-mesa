@@ -47,8 +47,12 @@ const findMatch = (gameType, waitingGameId) =>
     method: 'POST',
     body: waitingGameId ? { gameType, waitingGameId } : { gameType },
   });
-const submitMove = (gameId, position) =>
-  apiRequest('/games/move', { method: 'POST', body: { gameId, position } });
+/** `from` (casilla de origen) solo se envía en los juegos que mueven fichas, como las damas. */
+const submitMove = (gameId, position, from) =>
+  apiRequest('/games/move', {
+    method: 'POST',
+    body: from === undefined ? { gameId, position } : { gameId, position, from },
+  });
 const resignGame = (gameId) => apiRequest(`/games/${id(gameId)}/resign`, { method: 'PATCH' });
 const sendMessage = (gameId, message) =>
   apiRequest(`/games/${id(gameId)}/messages`, { method: 'POST', body: { message } });

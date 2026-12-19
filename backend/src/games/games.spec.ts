@@ -265,6 +265,28 @@ test('submitMove guarda el empate sin ganador', async () => {
   assert.strictEqual(update.data.winnerId, null);
 });
 
+test('submitMove en damas: la captura en cadena mantiene el turno', async () => {
+  // Roja en 45 salta la negra de 36 (cae en 27) y aún puede saltar la de 20 (cae en 13).
+  const cells: Array<{ side: string; king: boolean } | null> = new Array(64).fill(null);
+  cells[45] = { side: 'red', king: false };
+  cells[36] = { side: 'black', king: false };
+  cells[20] = { side: 'black', king: false };
+  cells[0] = { side: 'black', king: false };
+  const game = baseGame({ gameType: 'CHECKERS', boardState: { ...initialBoard('CHECKERS'), cells } });
+  const { service, calls } = makePrisma(game);
+  const res = await service.submitMove(1, { gameId: GAME_ID, position: 27, from: 45 } as SubmitMoveDto);
+  const update = calls.updateMany[0] as { data: { currentTurn: number; status: GameStatus } };
+  assert.strictEqual(update.data.currentTurn, 0);
+  assert.strictEqual(update.data.status, GameStatus.PLAYING);
+  assert.strictEqual(res.isMyTurn, true);
+  assert.strictEqual((res.boardState as { chainFrom: number }).chainFrom, 27);
+
+  await assert.rejects(
+    makePrisma(game).service.submitMove(1, { gameId: GAME_ID, position: 27 } as SubmitMoveDto),
+    /casilla de origen/,
+  );
+});
+
 test('submitMove no pisa una jugada concurrente', async () => {
   const { service } = makePrisma(baseGame(), { updatedCount: 0 });
   await assert.rejects(service.submitMove(1, { gameId: GAME_ID, position: 0 } as SubmitMoveDto), ConflictException);
